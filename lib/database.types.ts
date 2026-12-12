@@ -33,12 +33,16 @@ export interface Song {
   created_at: string;
 }
 
+export type AppLocale = "es" | "en";
+
 export interface Session {
   id: string;
   code: string;
   name: string;
-  owner_id: string;
+  owner_id: string | null;
   is_active: boolean;
+  language: AppLocale;
+  created_ip_hash?: string | null;
   created_at: string;
   closed_at: string | null;
 }
@@ -51,6 +55,7 @@ export interface QueueItem {
   title: string;
   artist: string | null;
   requested_by: string | null;
+  avatar_id: string | null;
   position: number;
   status: QueueItemStatus;
   created_at: string;

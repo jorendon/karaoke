@@ -42,15 +42,21 @@ create index if not exists songs_title_idx  on public.songs (lower(title));
 -- ---------- Sesiones (una por fiesta / anfitrión) ----------
 -- El "code" es el identificador público que va en el enlace
 -- y el QR que escanean los invitados, ej.: /s/navidad2026
+-- owner_id es NULL para sesiones públicas abiertas sin login.
 create table if not exists public.sessions (
-  id         uuid primary key default gen_random_uuid(),
-  code       text unique not null,
-  name       text not null,
-  owner_id   uuid not null references public.app_users (id) on delete cascade,
-  is_active  boolean not null default true,
-  created_at timestamptz not null default now(),
-  closed_at  timestamptz
+  id              uuid primary key default gen_random_uuid(),
+  code            text unique not null,
+  name            text not null,
+  owner_id        uuid references public.app_users (id) on delete cascade,
+  is_active       boolean not null default true,
+  language        text not null default 'es' check (language in ('es', 'en')),
+  created_ip_hash text,
+  created_at      timestamptz not null default now(),
+  closed_at       timestamptz
 );
+
+create index if not exists sessions_created_ip_created_at_idx
+  on public.sessions (created_ip_hash, created_at desc);
 
 -- ---------- Cola de reproducción de una sesión ----------
 -- Cada fila es una canción pedida. "position" define el orden
@@ -63,6 +69,7 @@ create table if not exists public.queue_items (
   title            text not null,
   artist           text,
   requested_by     text,
+  avatar_id        text,
   position         integer not null,
   status           text not null default 'pending'
                      check (status in ('pending', 'playing', 'played', 'skipped')),
