@@ -26,9 +26,6 @@ export interface TranslationDictionary {
     ctaCreating: string;
     ctaHint: string;
     videoTitle: string;
-    videoPlaceholderBadge: string;
-    videoPlaceholderTitle: string;
-    videoPlaceholderSubtitle: string;
     videoAudioNote: string;
     ccLabel: string;
     ccOff: string;
@@ -238,10 +235,6 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
       ctaCreating: "Creando tu fiesta...",
       ctaHint: "Un clic y listo · Sin cuenta ni tarjetas · Dura 12 horas",
       videoTitle: "Cómo funciona Karaoke en Casa",
-      videoPlaceholderBadge: "Video demo",
-      videoPlaceholderTitle: "Tu fiesta de karaoke en 30 segundos",
-      videoPlaceholderSubtitle:
-        "Agrega public/landing-video.mp4 para mostrar aquí el video explicativo con subtítulos seleccionables.",
       videoAudioNote: "Audio en español · Subtítulos ES / EN disponibles",
       ccLabel: "CC",
       ccOff: "Off",
@@ -472,10 +465,6 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
       ctaCreating: "Starting your party...",
       ctaHint: "One click and go · No account needed · Active for 12 hours",
       videoTitle: "How Karaoke at Home works",
-      videoPlaceholderBadge: "Demo video",
-      videoPlaceholderTitle: "Your party karaoke in 30 seconds",
-      videoPlaceholderSubtitle:
-        "Upload public/landing-video.mp4 to display the explainer video here with selectable captions.",
       videoAudioNote: "Audio in Spanish · ES / EN captions available",
       ccLabel: "CC",
       ccOff: "Off",

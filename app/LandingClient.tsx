@@ -19,14 +19,7 @@ import { I18nProvider, useI18n } from "@/lib/i18n/I18nProvider";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { LandingVideoPlayer } from "@/components/LandingVideoPlayer";
 
-interface LandingAssetsStatus {
-  videoAvailable: boolean;
-  posterAvailable: boolean;
-  subsEsAvailable: boolean;
-  subsEnAvailable: boolean;
-}
-
-function LandingContent({ assets }: { assets: LandingAssetsStatus }) {
+function LandingContent() {
   const router = useRouter();
   const { locale, t } = useI18n();
 
@@ -142,12 +135,7 @@ function LandingContent({ assets }: { assets: LandingAssetsStatus }) {
 
           {/* Video explicativo en el hero */}
           <div className="mt-8 text-left">
-            <LandingVideoPlayer
-              videoAvailable={assets.videoAvailable}
-              posterAvailable={assets.posterAvailable}
-              subsEsAvailable={assets.subsEsAvailable}
-              subsEnAvailable={assets.subsEnAvailable}
-            />
+            <LandingVideoPlayer />
           </div>
 
           {/* CTA principal justo debajo del video */}
@@ -284,10 +272,10 @@ function LandingContent({ assets }: { assets: LandingAssetsStatus }) {
   );
 }
 
-export function LandingClient({ assets }: { assets: LandingAssetsStatus }) {
+export function LandingClient() {
   return (
     <I18nProvider>
-      <LandingContent assets={assets} />
+      <LandingContent />
     </I18nProvider>
   );
 }
