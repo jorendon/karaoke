@@ -12,9 +12,29 @@ import type { Song } from "@/lib/database.types";
 
 const SEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
 const YOUTUBE_FALLBACK_THRESHOLD = 5;
+const MAX_YT_FALLBACK_PER_IP_PER_HOUR = 15;
+const YT_FALLBACK_WINDOW_MS = 60 * 60 * 1000;
 
 // Caché en memoria del servidor (clave: consulta normalizada -> timestamp ms)
 const youtubeSearchCache = new Map<string, number>();
+// Límite ligero por IP para evitar quemar cuota de YouTube Data API v3 (100u/búsqueda)
+const youtubeFallbackIpHits = new Map<string, number[]>();
+
+function isYoutubeFallbackAllowedForIp(ipKey: string | undefined): boolean {
+  if (!ipKey) return true;
+  const now = Date.now();
+  const windowStart = now - YT_FALLBACK_WINDOW_MS;
+  const recent = (youtubeFallbackIpHits.get(ipKey) ?? []).filter(
+    (ts) => ts >= windowStart
+  );
+  if (recent.length >= MAX_YT_FALLBACK_PER_IP_PER_HOUR) {
+    youtubeFallbackIpHits.set(ipKey, recent);
+    return false;
+  }
+  recent.push(now);
+  youtubeFallbackIpHits.set(ipKey, recent);
+  return true;
+}
 
 function normalizeCacheKey(q: string): string {
   return q.trim().toLowerCase().replace(/\s+/g, " ");
@@ -190,13 +210,14 @@ export interface SearchSongsResult {
  * Busca canciones primero en la tabla `songs` (sin gastar cuota).
  * Si devuelve menos de 5 resultados y hay `q` (>= 2 chars) sin filtro estricto
  * que impida resultados nuevos, consulta YouTube Data API v3 con caché de 24h
- * y hace upsert en `songs`.
+ * y límite ligero por IP, y hace upsert en `songs`.
  */
 export async function searchCatalogSongs(options: {
   q?: string;
   artist?: string;
   genre?: string;
   limit?: number;
+  clientIpKey?: string;
 }): Promise<SearchSongsResult> {
   const q = options.q?.trim() ?? "";
   const artist = options.artist?.trim() ?? "";
@@ -238,6 +259,14 @@ export async function searchCatalogSongs(options: {
 
   if (hasRecentFreshBatch) {
     youtubeSearchCache.set(cacheKey, Date.now());
+    return {
+      songs,
+      source: "catalog",
+      youtubeFallbackUsed: false,
+    };
+  }
+
+  if (!isYoutubeFallbackAllowedForIp(options.clientIpKey)) {
     return {
       songs,
       source: "catalog",

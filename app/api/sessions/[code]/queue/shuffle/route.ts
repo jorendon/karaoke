@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { computeFairShuffledOrder } from "@/lib/queue/fairOrder";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 import type { QueueItem } from "@/lib/database.types";
 
 interface RouteContext {
@@ -11,17 +12,17 @@ interface RouteContext {
 /**
  * Mezcla aleatoriamente la cola pendiente por rondas justas de cantantes
  * (sin repetir a la misma persona seguida cuando haya otros esperando).
- * Solo permitido al anfitrión dueño de la sesión.
  */
-export async function POST(_request: Request, context: RouteContext) {
-  const auth = await requireCurrentUser();
-  if (auth.response) return auth.response;
-
+export async function POST(request: Request, context: RouteContext) {
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -29,20 +30,24 @@ export async function POST(_request: Request, context: RouteContext) {
   const supabase = getSupabaseServerClient();
   const { data: session, error: sessionError } = await supabase
     .from("sessions")
-    .select("id, owner_id")
+    .select("id, code, owner_id")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (sessionError || !session) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
-  if (session.owner_id !== auth.user.id) {
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+  if (!auth.authorized) {
     return NextResponse.json(
-      { error: "Solo el anfitrión dueño puede mezclar esta cola." },
+      { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
       { status: 403 }
     );
   }
@@ -56,7 +61,12 @@ export async function POST(_request: Request, context: RouteContext) {
 
   if (queueError) {
     return NextResponse.json(
-      { error: "No se pudo leer la cola." },
+      {
+        error:
+          locale === "en"
+            ? "Could not read queue."
+            : "No se pudo leer la cola.",
+      },
       { status: 500 }
     );
   }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 
 export type RemoteTvCommand =
   | "toggle-play"
@@ -27,18 +28,18 @@ interface RouteContext {
 
 /**
  * Envía un comando en vivo desde el control remoto del anfitrión (`/remote/[code]`)
- * hacia la pantalla de la TV (`/host/[code]`) usando Supabase Realtime Broadcast
- * por HTTP (sin WebSockets en serverless y verificado contra el dueño de la sesión).
+ * hacia la pantalla de la TV (`/host/[code]`) usando Supabase Realtime Broadcast.
  */
 export async function POST(request: Request, context: RouteContext) {
-  const auth = await requireCurrentUser();
-  if (auth.response) return auth.response;
-
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -48,7 +49,7 @@ export async function POST(request: Request, context: RouteContext) {
     body = await request.json();
   } catch {
     return NextResponse.json(
-      { error: "Solicitud inválida." },
+      { error: locale === "en" ? "Invalid request." : "Solicitud inválida." },
       { status: 400 }
     );
   }
@@ -60,7 +61,12 @@ export async function POST(request: Request, context: RouteContext) {
 
   if (!command) {
     return NextResponse.json(
-      { error: "Comando de control remoto inválido." },
+      {
+        error:
+          locale === "en"
+            ? "Invalid remote command."
+            : "Comando de control remoto inválido.",
+      },
       { status: 400 }
     );
   }
@@ -68,20 +74,24 @@ export async function POST(request: Request, context: RouteContext) {
   const supabase = getSupabaseServerClient();
   const { data: session, error } = await supabase
     .from("sessions")
-    .select("id, owner_id, is_active")
+    .select("id, code, owner_id, is_active")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (error || !session) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
-  if (session.owner_id !== auth.user.id) {
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+  if (!auth.authorized) {
     return NextResponse.json(
-      { error: "Solo el anfitrión dueño puede controlar esta TV." },
+      { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
       { status: 403 }
     );
   }
@@ -95,7 +105,12 @@ export async function POST(request: Request, context: RouteContext) {
 
     if (!result.success) {
       return NextResponse.json(
-        { error: "No se pudo enviar el comando a la TV." },
+        {
+          error:
+            locale === "en"
+              ? "Could not send command to TV."
+              : "No se pudo enviar el comando a la TV.",
+        },
         { status: 502 }
       );
     }

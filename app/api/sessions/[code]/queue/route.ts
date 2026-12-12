@@ -5,6 +5,21 @@ import {
   verifyYoutubeVideoForQueue,
 } from "@/lib/youtube/verify";
 import { computeFairInsertIndex } from "@/lib/queue/fairOrder";
+import {
+  MAX_GUESTS_PER_SESSION,
+  MAX_QUEUE_ITEMS_PER_SESSION,
+  getSessionExpiresAtIso,
+  runLazyExpiredSessionCleanup,
+  syncSessionExpiry,
+} from "@/lib/sessionLifecycle";
+import {
+  getDefaultAvatarForName,
+  isValidAvatarId,
+} from "@/lib/avatars";
+import {
+  DICTIONARY,
+  resolveRequestLocale,
+} from "@/lib/i18n/dictionary";
 import type { QueueItem, Session } from "@/lib/database.types";
 
 export const dynamic = "force-dynamic";
@@ -13,12 +28,16 @@ interface RouteContext {
   params: Promise<{ code: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -26,42 +45,64 @@ export async function GET(_request: Request, context: RouteContext) {
   const supabase = getSupabaseServerClient();
   const { data: sessionData, error: sessionError } = await supabase
     .from("sessions")
-    .select("id, code, name, is_active, created_at, closed_at")
+    .select("id, code, name, is_active, language, created_at, closed_at")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (sessionError) {
     return NextResponse.json(
-      { error: "No se pudo consultar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not query session."
+            : "No se pudo consultar la sesión.",
+      },
       { status: 500 }
     );
   }
 
   if (!sessionData) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
+  const typedSession = sessionData as Pick<
+    Session,
+    "id" | "code" | "name" | "is_active" | "language" | "created_at" | "closed_at"
+  >;
+  const expired = await syncSessionExpiry(supabase, typedSession);
+  const effectiveIsActive = typedSession.is_active && !expired;
+
   const { data: items, error: itemsError } = await supabase
     .from("queue_items")
     .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
     )
-    .eq("session_id", sessionData.id)
+    .eq("session_id", typedSession.id)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
 
   if (itemsError) {
     return NextResponse.json(
-      { error: "No se pudo cargar la cola." },
+      {
+        error:
+          locale === "en"
+            ? "Could not load queue."
+            : "No se pudo cargar la cola.",
+      },
       { status: 500 }
     );
   }
 
   return NextResponse.json({
-    session: sessionData,
+    session: {
+      ...typedSession,
+      is_active: effectiveIsActive,
+      expired,
+      expiresAt: getSessionExpiresAtIso(typedSession.created_at),
+    },
     items: (items ?? []) as QueueItem[],
   });
 }
@@ -69,9 +110,16 @@ export async function GET(_request: Request, context: RouteContext) {
 export async function POST(request: Request, context: RouteContext) {
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
+  const fallbackLocale = resolveRequestLocale(request);
+
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          fallbackLocale === "en"
+            ? "Invalid session code."
+            : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -83,15 +131,23 @@ export async function POST(request: Request, context: RouteContext) {
     artist?: unknown;
     requestedBy?: unknown;
     requested_by?: unknown;
+    avatarId?: unknown;
+    avatar_id?: unknown;
+    language?: unknown;
   };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json(
-      { error: "Solicitud inválida." },
+      {
+        error:
+          fallbackLocale === "en" ? "Invalid request." : "Solicitud inválida.",
+      },
       { status: 400 }
     );
   }
+
+  const locale = resolveRequestLocale(request, body.language);
 
   const youtubeVideoId = (
     typeof body.youtubeVideoId === "string"
@@ -103,7 +159,12 @@ export async function POST(request: Request, context: RouteContext) {
 
   if (!youtubeVideoId) {
     return NextResponse.json(
-      { error: "Falta el identificador del video de YouTube." },
+      {
+        error:
+          locale === "en"
+            ? "Missing YouTube video ID."
+            : "Falta el identificador del video de YouTube.",
+      },
       { status: 400 }
     );
   }
@@ -114,48 +175,122 @@ export async function POST(request: Request, context: RouteContext) {
       : typeof body.requested_by === "string"
         ? body.requested_by
         : "";
-  const requestedBy = rawRequestedBy.trim().slice(0, 30) || "Invitado";
+  const requestedBy =
+    rawRequestedBy.trim().slice(0, 30) || DICTIONARY[locale].guest.guestFallback;
+
+  const rawAvatarId =
+    typeof body.avatarId === "string"
+      ? body.avatarId
+      : typeof body.avatar_id === "string"
+        ? body.avatar_id
+        : null;
+  const avatarId = isValidAvatarId(rawAvatarId)
+    ? rawAvatarId
+    : getDefaultAvatarForName(requestedBy).id;
 
   const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
   const rawArtist =
     typeof body.artist === "string" ? body.artist.trim() || null : null;
 
   const supabase = getSupabaseServerClient();
+  await runLazyExpiredSessionCleanup(supabase);
 
-  // 1. Verificar que la sesión exista y esté activa
+  // 1. Verificar que la sesión exista, esté activa y no haya expirado (12h)
   const { data: sessionData, error: sessionError } = await supabase
     .from("sessions")
-    .select("id, code, name, is_active")
+    .select("id, code, name, is_active, created_at")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (sessionError) {
     return NextResponse.json(
-      { error: "No se pudo consultar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not query session."
+            : "No se pudo consultar la sesión.",
+      },
       { status: 500 }
     );
   }
 
   const session = sessionData as Pick<
     Session,
-    "id" | "code" | "name" | "is_active"
+    "id" | "code" | "name" | "is_active" | "created_at"
   > | null;
 
   if (!session) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
+    );
+  }
+
+  const expired = await syncSessionExpiry(supabase, session);
+  if (expired) {
+    return NextResponse.json(
+      { error: DICTIONARY[locale].apiErrors.sessionExpired },
+      { status: 409 }
     );
   }
 
   if (!session.is_active) {
     return NextResponse.json(
-      { error: "Esta sesión terminó 🎤" },
+      { error: DICTIONARY[locale].apiErrors.sessionEnded },
       { status: 409 }
     );
   }
 
-  // 2. Verificación obligatoria en servidor antes de entrar a la cola
+  // 2. Leer cola actual ANTES de llamar a YouTube para aplicar límites sin gastar cuota
+  const { data: existingQueueData, error: queueReadError } = await supabase
+    .from("queue_items")
+    .select("id, requested_by, position, status, created_at")
+    .eq("session_id", session.id)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (queueReadError) {
+    return NextResponse.json(
+      {
+        error:
+          locale === "en"
+            ? "Could not read current queue."
+            : "No se pudo leer la cola actual.",
+      },
+      { status: 500 }
+    );
+  }
+
+  const existingQueue = (existingQueueData ?? []) as Array<
+    Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
+  >;
+
+  // Límite de 100 canciones por sesión
+  if (existingQueue.length >= MAX_QUEUE_ITEMS_PER_SESSION) {
+    return NextResponse.json(
+      { error: DICTIONARY[locale].apiErrors.queueFull },
+      { status: 409 }
+    );
+  }
+
+  // Límite de 50 invitados distintos por sesión
+  const uniqueGuests = new Set<string>();
+  for (const row of existingQueue) {
+    const normalized = (row.requested_by ?? "").trim().toLowerCase();
+    if (normalized) uniqueGuests.add(normalized);
+  }
+  const normalizedRequester = requestedBy.trim().toLowerCase();
+  if (
+    !uniqueGuests.has(normalizedRequester) &&
+    uniqueGuests.size >= MAX_GUESTS_PER_SESSION
+  ) {
+    return NextResponse.json(
+      { error: DICTIONARY[locale].apiErrors.guestsFull },
+      { status: 409 }
+    );
+  }
+
+  // 3. Verificación obligatoria en servidor antes de entrar a la cola
   let verification;
   try {
     verification = await verifyYoutubeVideoForQueue(youtubeVideoId, {
@@ -168,7 +303,9 @@ export async function POST(request: Request, context: RouteContext) {
         error:
           err instanceof Error
             ? err.message
-            : "Error al verificar el video en YouTube.",
+            : locale === "en"
+              ? "Error verifying video on YouTube."
+              : "Error al verificar el video en YouTube.",
       },
       { status: 502 }
     );
@@ -176,29 +313,15 @@ export async function POST(request: Request, context: RouteContext) {
 
   if (!verification.valid) {
     return NextResponse.json(
-      { error: verification.reason || UNPLAYABLE_VIDEO_MESSAGE },
+      {
+        error:
+          locale === "en"
+            ? "This video cannot be played inside the karaoke player. Please pick another one."
+            : verification.reason || UNPLAYABLE_VIDEO_MESSAGE,
+      },
       { status: 422 }
     );
   }
-
-  // 3. Leer cola actual para ubicar la canción con turnos justos (intercalando cantantes)
-  const { data: existingQueueData, error: queueReadError } = await supabase
-    .from("queue_items")
-    .select("id, requested_by, position, status, created_at")
-    .eq("session_id", session.id)
-    .order("position", { ascending: true })
-    .order("created_at", { ascending: true });
-
-  if (queueReadError) {
-    return NextResponse.json(
-      { error: "No se pudo leer la cola actual." },
-      { status: 500 }
-    );
-  }
-
-  const existingQueue = (existingQueueData ?? []) as Array<
-    Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
-  >;
 
   const playingItem =
     existingQueue.find((row) => row.status === "playing") ?? null;
@@ -224,10 +347,8 @@ export async function POST(request: Request, context: RouteContext) {
     verification.song?.title ||
     `Video ${youtubeVideoId}`
   ).slice(0, 160);
-  const finalArtist = (rawArtist ?? verification.song?.artist ?? null)?.slice(
-    0,
-    100
-  ) ?? null;
+  const finalArtist =
+    (rawArtist ?? verification.song?.artist ?? null)?.slice(0, 100) ?? null;
 
   const { data: inserted, error: insertError } = await supabase
     .from("queue_items")
@@ -238,17 +359,23 @@ export async function POST(request: Request, context: RouteContext) {
       title: finalTitle,
       artist: finalArtist,
       requested_by: requestedBy,
+      avatar_id: avatarId,
       position: maxOverallPos + 1,
       status: "pending",
     })
     .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
     )
     .single();
 
   if (insertError || !inserted) {
     return NextResponse.json(
-      { error: "No se pudo agregar la canción a la cola." },
+      {
+        error:
+          locale === "en"
+            ? "Could not add song to the queue."
+            : "No se pudo agregar la canción a la cola.",
+      },
       { status: 500 }
     );
   }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { generateSessionQrDataUrl } from "@/lib/sessions";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 
 export const dynamic = "force-dynamic";
 
@@ -9,15 +10,16 @@ interface RouteContext {
   params: Promise<{ code: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
-  const auth = await requireCurrentUser();
-  if (auth.response) return auth.response;
-
+export async function GET(request: Request, context: RouteContext) {
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -31,21 +33,30 @@ export async function GET(_request: Request, context: RouteContext) {
 
   if (error) {
     return NextResponse.json(
-      { error: "No se pudo consultar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not query session."
+            : "No se pudo consultar la sesión.",
+      },
       { status: 500 }
     );
   }
 
   if (!session) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
-  if (session.owner_id !== auth.user.id) {
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+  if (!auth.authorized) {
     return NextResponse.json(
-      { error: "Solo el anfitrión dueño puede generar este QR." },
+      { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
       { status: 403 }
     );
   }

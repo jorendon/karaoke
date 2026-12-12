@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { syncSessionExpiry } from "@/lib/sessionLifecycle";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 import type { QueueItem } from "@/lib/database.types";
 
 interface RouteContext {
@@ -8,20 +10,21 @@ interface RouteContext {
 }
 
 /**
- * Avanza la cola de una sesión (solo el anfitrión dueño):
+ * Avanza la cola de una sesión (anfitrión dueño, anfitrión público con cookie o admin):
  * - Marca el item 'playing' actual como 'played' (o 'skipped' si falló el reproductor).
  * - Promueve el siguiente item 'pending' (menor position) a 'playing'.
  * - Devuelve el nuevo item 'playing' (o null si la cola quedó vacía).
  */
 export async function POST(request: Request, context: RouteContext) {
-  const auth = await requireCurrentUser();
-  if (auth.response) return auth.response;
-
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -39,28 +42,45 @@ export async function POST(request: Request, context: RouteContext) {
   const supabase = getSupabaseServerClient();
   const { data: session, error: sessionError } = await supabase
     .from("sessions")
-    .select("id, owner_id, is_active")
+    .select("id, code, owner_id, is_active, created_at")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (sessionError) {
     return NextResponse.json(
-      { error: "No se pudo consultar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not query session."
+            : "No se pudo consultar la sesión.",
+      },
       { status: 500 }
     );
   }
 
   if (!session) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
-  if (session.owner_id !== auth.user.id) {
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+  if (!auth.authorized) {
     return NextResponse.json(
-      { error: "Solo el anfitrión dueño puede controlar esta cola." },
+      { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
       { status: 403 }
+    );
+  }
+
+  const expired = await syncSessionExpiry(supabase, session);
+  if (expired || !session.is_active) {
+    return NextResponse.json(
+      { error: DICTIONARY[locale].apiErrors.sessionEnded },
+      { status: 409 }
     );
   }
 
@@ -73,7 +93,12 @@ export async function POST(request: Request, context: RouteContext) {
 
   if (markError) {
     return NextResponse.json(
-      { error: "No se pudo actualizar la canción actual." },
+      {
+        error:
+          locale === "en"
+            ? "Could not update current song."
+            : "No se pudo actualizar la canción actual.",
+      },
       { status: 500 }
     );
   }
@@ -82,7 +107,7 @@ export async function POST(request: Request, context: RouteContext) {
   const { data: nextPending, error: nextError } = await supabase
     .from("queue_items")
     .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
     )
     .eq("session_id", session.id)
     .eq("status", "pending")
@@ -93,7 +118,12 @@ export async function POST(request: Request, context: RouteContext) {
 
   if (nextError) {
     return NextResponse.json(
-      { error: "No se pudo buscar la siguiente canción." },
+      {
+        error:
+          locale === "en"
+            ? "Could not find next song."
+            : "No se pudo buscar la siguiente canción.",
+      },
       { status: 500 }
     );
   }
@@ -107,13 +137,18 @@ export async function POST(request: Request, context: RouteContext) {
     .update({ status: "playing" })
     .eq("id", nextPending.id)
     .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
     )
     .single();
 
   if (promoteError) {
     return NextResponse.json(
-      { error: "No se pudo iniciar la siguiente canción." },
+      {
+        error:
+          locale === "en"
+            ? "Could not start next song."
+            : "No se pudo iniciar la siguiente canción.",
+      },
       { status: 500 }
     );
   }

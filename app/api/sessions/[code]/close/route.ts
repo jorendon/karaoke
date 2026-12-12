@@ -1,20 +1,22 @@
 import { NextResponse } from "next/server";
-import { requireCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 
 interface RouteContext {
   params: Promise<{ code: string }>;
 }
 
-export async function POST(_request: Request, context: RouteContext) {
-  const auth = await requireCurrentUser();
-  if (auth.response) return auth.response;
-
+export async function POST(request: Request, context: RouteContext) {
+  const locale = resolveRequestLocale(request);
   const { code } = await context.params;
   const cleanCode = code?.trim().toLowerCase();
   if (!cleanCode) {
     return NextResponse.json(
-      { error: "Código de sesión inválido." },
+      {
+        error:
+          locale === "en" ? "Invalid session code." : "Código de sesión inválido.",
+      },
       { status: 400 }
     );
   }
@@ -22,27 +24,37 @@ export async function POST(_request: Request, context: RouteContext) {
   const supabase = getSupabaseServerClient();
   const { data: existing, error: fetchError } = await supabase
     .from("sessions")
-    .select("id, code, name, owner_id, is_active, created_at, closed_at")
+    .select("id, code, name, owner_id, is_active, language, created_at, closed_at")
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (fetchError) {
     return NextResponse.json(
-      { error: "No se pudo consultar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not query session."
+            : "No se pudo consultar la sesión.",
+      },
       { status: 500 }
     );
   }
 
   if (!existing) {
     return NextResponse.json(
-      { error: "Sesión no encontrada." },
+      { error: DICTIONARY[locale].apiErrors.sessionNotFound },
       { status: 404 }
     );
   }
 
-  if (existing.owner_id !== auth.user.id) {
+  const auth = await authorizeSessionHost({
+    code: existing.code,
+    owner_id: existing.owner_id,
+  });
+
+  if (!auth.authorized) {
     return NextResponse.json(
-      { error: "Solo el anfitrión dueño puede cerrar esta sesión." },
+      { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
       { status: 403 }
     );
   }
@@ -58,12 +70,17 @@ export async function POST(_request: Request, context: RouteContext) {
       closed_at: new Date().toISOString(),
     })
     .eq("id", existing.id)
-    .select("id, code, name, owner_id, is_active, created_at, closed_at")
+    .select("id, code, name, owner_id, is_active, language, created_at, closed_at")
     .single();
 
   if (updateError) {
     return NextResponse.json(
-      { error: "No se pudo cerrar la sesión." },
+      {
+        error:
+          locale === "en"
+            ? "Could not close session."
+            : "No se pudo cerrar la sesión.",
+      },
       { status: 500 }
     );
   }

@@ -2,8 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/jwt";
 
 function isPublicPage(pathname: string): boolean {
+  if (pathname === "/") return true;
   if (pathname === "/login") return true;
   if (pathname === "/s" || pathname.startsWith("/s/")) return true;
+  // /host/[code] y /remote/[code] verifican cookie de anfitrión firmada o cuenta app_users en el servidor
+  if (pathname.startsWith("/host/")) return true;
+  if (pathname.startsWith("/remote/")) return true;
   return false;
 }
 
@@ -12,15 +16,37 @@ function isPublicApi(pathname: string, method: string): boolean {
   if (pathname === "/api/auth/login" || pathname === "/api/auth/logout") {
     return true;
   }
-  // Catálogo (usado por invitados en /s/[code])
+  // Creación abierta de sesiones (protegida por rate limit por IP)
+  if (pathname === "/api/sessions" && method === "POST") return true;
+  // Catálogo (usado por invitados y anfitriones abiertos)
   if (pathname === "/api/songs/search" && method === "GET") return true;
   // Verificación de video
   if (pathname === "/api/queue/verify" && method === "POST") return true;
-  // Agregar a la cola desde la vista pública del invitado: /api/sessions/[code]/queue
+  // Cola de la sesión (GET/POST públicos; mutaciones de anfitrión verifican cookie firmada o admin en la ruta)
   if (
     /^\/api\/sessions\/[^/]+\/queue$/.test(pathname) &&
     (method === "POST" || method === "GET")
   ) {
+    return true;
+  }
+  if (
+    /^\/api\/sessions\/[^/]+\/(queue\/advance|queue\/shuffle|close|remote)$/.test(
+      pathname
+    ) &&
+    method === "POST"
+  ) {
+    return true;
+  }
+  if (
+    /^\/api\/sessions\/[^/]+\/language$/.test(pathname) &&
+    method === "PATCH"
+  ) {
+    return true;
+  }
+  if (/^\/api\/sessions\/[^/]+\/qr$/.test(pathname) && method === "GET") {
+    return true;
+  }
+  if (/^\/api\/queue\/[^/]+$/.test(pathname) && method === "PATCH") {
     return true;
   }
   return false;
@@ -33,23 +59,17 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = token ? await verifySessionToken(token) : null;
 
-  // Ruta raíz: redirige según sesión
-  if (pathname === "/") {
-    const target = session ? "/dashboard" : "/login";
-    return NextResponse.redirect(new URL(target, request.url));
-  }
-
-  // Si ya inició sesión e intenta entrar a /login, ir a /dashboard
+  // Si ya inició sesión en app_users e intenta entrar a /login, ir a /dashboard
   if (pathname === "/login" && session) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
-  // Permitir rutas públicas
+  // Permitir rutas públicas y rutas con verificación de anfitrión propia
   if (isPublicPage(pathname) || isPublicApi(pathname, method)) {
     return NextResponse.next();
   }
 
-  // Rutas protegidas: exigir cookie JWT válida
+  // Rutas protegidas (dashboard, catalog, playlists, admin): exigir cookie JWT de app_users válida
   if (!session) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "No autenticado." }, { status: 401 });
@@ -82,8 +102,8 @@ export const config = {
   matcher: [
     /*
      * Protege todas las rutas excepto archivos estáticos internos de Next.js
-     * y recursos públicos con extensión (favicon, imágenes, etc.).
+     * y recursos públicos (imágenes, video, subtítulos VTT, manifest).
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|mp4|webm|mov|vtt)$).*)",
   ],
 };
