@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth/session";
+import { notFound } from "next/navigation";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { generateSessionQrDataUrl } from "@/lib/sessions";
-import type { QueueItem, Session } from "@/lib/database.types";
+import {
+  getSessionExpiresAtIso,
+  runLazyExpiredSessionCleanup,
+  syncSessionExpiry,
+} from "@/lib/sessionLifecycle";
+import type { AppLocale, QueueItem, Session } from "@/lib/database.types";
 import { HostScreenClient } from "./HostScreenClient";
+import { HostUnauthorizedClient } from "./HostUnauthorizedClient";
 
 export const dynamic = "force-dynamic";
 
@@ -17,24 +23,23 @@ export async function generateMetadata({
 }: PageProps): Promise<Metadata> {
   const { code } = await params;
   return {
-    title: `Pantalla anfitrión · ${code}`,
-    description: "Reproductor de karaoke y cola en vivo para el anfitrión.",
+    title: `Host · ${code}`,
+    description: "Karaoke player and live song queue for the host screen.",
   };
 }
 
 export default async function HostSessionPage({ params }: PageProps) {
-  const user = await getCurrentUser();
-  if (!user) {
-    redirect("/login");
-  }
-
   const { code } = await params;
   const cleanCode = code.trim().toLowerCase();
 
   const supabase = getSupabaseServerClient();
+  await runLazyExpiredSessionCleanup(supabase);
+
   const { data } = await supabase
     .from("sessions")
-    .select("id, code, name, owner_id, is_active, created_at, closed_at")
+    .select(
+      "id, code, name, owner_id, is_active, language, created_at, closed_at"
+    )
     .eq("code", cleanCode)
     .maybeSingle();
 
@@ -43,17 +48,33 @@ export default async function HostSessionPage({ params }: PageProps) {
     notFound();
   }
 
-  // Solo el dueño de la sesión puede controlar la pantalla del anfitrión
-  if (session.owner_id !== user.id) {
-    redirect("/dashboard");
+  const sessionLanguage: AppLocale = session.language === "en" ? "en" : "es";
+
+  // Permitir al navegador creador (cookie firmada), al dueño autenticado o a un admin
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+
+  if (!auth.authorized) {
+    return (
+      <HostUnauthorizedClient
+        code={session.code}
+        sessionLanguage={sessionLanguage}
+      />
+    );
   }
+
+  const expired = await syncSessionExpiry(supabase, session);
+  const effectiveIsActive = session.is_active && !expired;
+  const expiresAt = getSessionExpiresAtIso(session.created_at);
 
   const [{ publicUrl, qrDataUrl }, { data: queueData }] = await Promise.all([
     generateSessionQrDataUrl(session.code),
     supabase
       .from("queue_items")
       .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
       )
       .eq("session_id", session.id)
       .order("position", { ascending: true })
@@ -65,11 +86,14 @@ export default async function HostSessionPage({ params }: PageProps) {
       sessionId={session.id}
       code={session.code}
       name={session.name}
-      initialIsActive={session.is_active}
+      initialIsActive={effectiveIsActive}
+      expiresAt={expiresAt}
+      initialLanguage={sessionLanguage}
       initialQueue={(queueData ?? []) as QueueItem[]}
       publicUrl={publicUrl}
       qrDataUrl={qrDataUrl}
-      hostDisplayName={user.display_name || user.username}
+      hostDisplayName={auth.user?.display_name || auth.user?.username || ""}
+      isAuthenticatedHost={Boolean(auth.user)}
     />
   );
 }

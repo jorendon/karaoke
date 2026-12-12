@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { Song } from "@/lib/database.types";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface CatalogSearchWidgetProps {
   initialSongs?: Song[];
@@ -29,6 +30,7 @@ export function CatalogSearchWidget({
   disabledReason = null,
   compact = false,
 }: CatalogSearchWidgetProps) {
+  const { t } = useI18n();
   const [songs, setSongs] = useState<Song[]>(initialSongs);
   const [artists, setArtists] = useState<string[]>(initialArtists);
   const [genres, setGenres] = useState<string[]>(initialGenres);
@@ -41,7 +43,11 @@ export function CatalogSearchWidget({
   const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
-  async function fetchSongs(nextQ: string, nextArtist: string, nextGenre: string) {
+  async function fetchSongs(
+    nextQ: string,
+    nextArtist: string,
+    nextGenre: string
+  ) {
     setLoading(true);
     setError(null);
     try {
@@ -64,7 +70,7 @@ export function CatalogSearchWidget({
       };
 
       if (!response.ok) {
-        setError(data.error || "No se pudo buscar en el catálogo.");
+        setError(data.error || t.search.searchError);
         return;
       }
 
@@ -75,13 +81,12 @@ export function CatalogSearchWidget({
         setGenres(data.filters.genres);
       }
     } catch {
-      setError("Error de conexión al buscar canciones.");
+      setError(t.search.networkError);
     } finally {
       setLoading(false);
     }
   }
 
-  // Si no se pasaron canciones iniciales (ej. modal del anfitrión), cargar al montar
   useEffect(() => {
     if (initialSongs.length === 0) {
       void fetchSongs("", "", "");
@@ -134,7 +139,7 @@ export function CatalogSearchWidget({
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Busca canción o artista..."
+              placeholder={t.search.placeholder}
               className="block w-full rounded-xl border border-white/10 bg-canvas py-3 pl-10 pr-4 text-sm text-ink placeholder:text-ink-muted focus:border-stage focus:outline-none focus:ring-2 focus:ring-stage/30 sm:text-base"
             />
           </div>
@@ -149,13 +154,13 @@ export function CatalogSearchWidget({
             ) : (
               <Search className="h-4 w-4" aria-hidden="true" />
             )}
-            <span className="hidden sm:inline">Buscar</span>
+            <span className="hidden sm:inline">{t.search.searchButton}</span>
           </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <select
-            aria-label="Filtrar por artista"
+            aria-label={t.search.filterArtistAria}
             value={artist}
             onChange={(e) => {
               const next = e.target.value;
@@ -164,7 +169,7 @@ export function CatalogSearchWidget({
             }}
             className="block w-full rounded-xl border border-white/10 bg-canvas px-3 py-2.5 text-xs text-ink focus:border-stage focus:outline-none sm:text-sm"
           >
-            <option value="">Todos los artistas</option>
+            <option value="">{t.search.allArtists}</option>
             {artists.map((a) => (
               <option key={a} value={a}>
                 {a}
@@ -173,7 +178,7 @@ export function CatalogSearchWidget({
           </select>
 
           <select
-            aria-label="Filtrar por género"
+            aria-label={t.search.filterGenreAria}
             value={genre}
             onChange={(e) => {
               const next = e.target.value;
@@ -182,7 +187,7 @@ export function CatalogSearchWidget({
             }}
             className="block w-full rounded-xl border border-white/10 bg-canvas px-3 py-2.5 text-xs text-ink focus:border-stage focus:outline-none sm:text-sm"
           >
-            <option value="">Todos los géneros</option>
+            <option value="">{t.search.allGenres}</option>
             {genres.map((g) => (
               <option key={g} value={g}>
                 {g}
@@ -195,8 +200,7 @@ export function CatalogSearchWidget({
       {youtubeUsed && (
         <p className="inline-flex items-center gap-1.5 rounded-lg bg-stage/10 px-3 py-1.5 text-xs text-stage">
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          Se encontraron nuevas canciones desde YouTube y se guardaron en el
-          catálogo.
+          {t.search.youtubeFoundNotice}
         </p>
       )}
 
@@ -213,7 +217,7 @@ export function CatalogSearchWidget({
       {loading ? (
         <div className="flex items-center justify-center py-10 text-sm text-ink-secondary">
           <Loader2 className="mr-2 h-5 w-5 animate-spin text-stage" />
-          Buscando canciones...
+          {t.search.searching}
         </div>
       ) : songs.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/10 bg-canvas/50 p-8 text-center">
@@ -222,10 +226,10 @@ export function CatalogSearchWidget({
             aria-hidden="true"
           />
           <p className="mt-2 text-sm font-medium text-ink">
-            No encontramos resultados
+            {t.search.noResultsTitle}
           </p>
           <p className="mt-1 text-xs text-ink-secondary">
-            Escribe el nombre de una canción o artista arriba y pulsa Buscar.
+            {t.search.noResultsHint}
           </p>
         </div>
       ) : (
@@ -274,7 +278,7 @@ export function CatalogSearchWidget({
                   type="button"
                   disabled={isAdding || Boolean(disabledReason)}
                   onClick={() => handleAddClick(song)}
-                  title={disabledReason || "Agregar a la cola"}
+                  title={disabledReason || t.search.addTitle}
                   className={`btn-party inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45 sm:text-sm ${
                     justAdded
                       ? "bg-ok/20 text-ok"
@@ -287,17 +291,19 @@ export function CatalogSearchWidget({
                         className="h-4 w-4 animate-spin"
                         aria-hidden="true"
                       />
-                      <span className="hidden sm:inline">Verificando...</span>
+                      <span className="hidden sm:inline">
+                        {t.search.verifying}
+                      </span>
                     </>
                   ) : justAdded ? (
                     <>
                       <Check className="h-4 w-4" aria-hidden="true" />
-                      ¡Lista! 🎉
+                      {t.search.addedBadge}
                     </>
                   ) : (
                     <>
                       <Plus className="h-4 w-4" aria-hidden="true" />
-                      <span>Pedir</span>
+                      <span>{t.search.requestButton}</span>
                     </>
                   )}
                 </button>

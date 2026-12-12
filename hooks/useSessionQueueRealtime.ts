@@ -9,6 +9,7 @@ interface UseSessionQueueRealtimeOptions {
   sessionCode: string;
   initialItems: QueueItem[];
   initialIsActive: boolean;
+  expiresAt?: string;
 }
 
 function sortQueueItems(items: QueueItem[]): QueueItem[] {
@@ -27,12 +28,32 @@ export function useSessionQueueRealtime({
   sessionCode,
   initialItems,
   initialIsActive,
+  expiresAt,
 }: UseSessionQueueRealtimeOptions) {
   const [items, setItems] = useState<QueueItem[]>(() =>
     sortQueueItems(initialItems)
   );
   const [isActive, setIsActive] = useState<boolean>(initialIsActive);
   const [connected, setConnected] = useState<boolean>(false);
+
+  // Cerrar automáticamente en cliente si la sesión cumple sus 12 horas abierta en pantalla
+  useEffect(() => {
+    if (!expiresAt || !isActive) return;
+    const expiryMs = new Date(expiresAt).getTime();
+    if (!Number.isFinite(expiryMs)) return;
+
+    const remaining = expiryMs - Date.now();
+    if (remaining <= 0) {
+      setIsActive(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setIsActive(false);
+    }, Math.min(remaining, 2_147_483_647));
+
+    return () => clearTimeout(timer);
+  }, [expiresAt, isActive]);
 
   const refreshQueue = useCallback(async () => {
     try {

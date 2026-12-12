@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
-import { Mic2 } from "lucide-react";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { getCatalogFilters } from "@/lib/catalog/search";
-import type { QueueItem, Session, Song } from "@/lib/database.types";
+import {
+  getSessionExpiresAtIso,
+  syncSessionExpiry,
+} from "@/lib/sessionLifecycle";
+import type { AppLocale, QueueItem, Session, Song } from "@/lib/database.types";
 import { GuestScreenClient } from "./GuestScreenClient";
+import { GuestStatusClient } from "./GuestStatusClient";
 
 export const dynamic = "force-dynamic";
 
@@ -16,8 +20,8 @@ export async function generateMetadata({
 }: PageProps): Promise<Metadata> {
   const { code } = await params;
   return {
-    title: `Fiesta ${code}`,
-    description: "Pide tu canción de karaoke desde tu celular.",
+    title: `Party ${code}`,
+    description: "Request your karaoke song from your phone.",
   };
 }
 
@@ -28,61 +32,42 @@ export default async function GuestSessionPage({ params }: PageProps) {
   const supabase = getSupabaseServerClient();
   const { data } = await supabase
     .from("sessions")
-    .select("id, code, name, is_active, closed_at")
+    .select("id, code, name, is_active, language, created_at, closed_at")
     .eq("code", cleanCode)
     .maybeSingle();
 
   const session = data as Pick<
     Session,
-    "id" | "code" | "name" | "is_active" | "closed_at"
+    "id" | "code" | "name" | "is_active" | "language" | "created_at" | "closed_at"
   > | null;
 
   if (!session) {
+    return <GuestStatusClient variant="not-found" code={cleanCode} />;
+  }
+
+  const sessionLanguage: AppLocale = session.language === "en" ? "en" : "es";
+  const expired = await syncSessionExpiry(supabase, session);
+  const effectiveIsActive = session.is_active && !expired;
+
+  if (!effectiveIsActive) {
     return (
-      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="surface-card w-full rounded-2xl p-8">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-live/15 text-live">
-            <Mic2 className="h-7 w-7" aria-hidden="true" />
-          </div>
-          <h1 className="mt-4 text-2xl font-bold text-ink">
-            Sesión no encontrada
-          </h1>
-          <p className="mt-2 text-sm text-ink-secondary">
-            El código{" "}
-            <span className="font-mono text-ink">{cleanCode}</span> no existe o
-            el enlace es incorrecto. Pídele al anfitrión que te muestre el QR
-            nuevamente.
-          </p>
-        </div>
-      </main>
+      <GuestStatusClient
+        variant="ended"
+        code={session.code}
+        sessionName={session.name}
+        sessionLanguage={sessionLanguage}
+      />
     );
   }
 
-  if (!session.is_active) {
-    return (
-      <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="surface-card w-full rounded-2xl p-8">
-          <p className="text-xs font-semibold uppercase tracking-widest text-ink-muted">
-            {session.name}
-          </p>
-          <h1 className="mt-3 text-2xl font-bold text-ink">
-            Esta sesión terminó 🎤
-          </h1>
-          <p className="mt-2 text-sm text-ink-secondary">
-            Gracias por cantar. El anfitrión ya cerró esta fiesta y no se pueden
-            agregar más canciones.
-          </p>
-        </div>
-      </main>
-    );
-  }
+  const expiresAt = getSessionExpiresAtIso(session.created_at);
 
   const [{ data: queueData }, { data: songsData }, filters] = await Promise.all(
     [
       supabase
         .from("queue_items")
         .select(
-          "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+          "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
         )
         .eq("session_id", session.id)
         .order("position", { ascending: true })
@@ -104,7 +89,9 @@ export default async function GuestSessionPage({ params }: PageProps) {
       sessionId={session.id}
       code={session.code}
       name={session.name}
-      initialIsActive={session.is_active}
+      initialIsActive={effectiveIsActive}
+      expiresAt={expiresAt}
+      initialLanguage={sessionLanguage}
       initialQueue={(queueData ?? []) as QueueItem[]}
       initialSongs={(songsData ?? []) as Song[]}
       initialArtists={filters.artists}

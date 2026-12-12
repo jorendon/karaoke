@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth/session";
+import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { generateSessionQrDataUrl } from "@/lib/sessions";
+import { syncSessionExpiry } from "@/lib/sessionLifecycle";
 import type { QueueItem, Session } from "@/lib/database.types";
 import { HostRemoteClient } from "./HostRemoteClient";
 
@@ -23,18 +24,15 @@ export async function generateMetadata({
 }
 
 export default async function HostRemotePage({ params }: PageProps) {
-  const user = await getCurrentUser();
-  if (!user) {
-    redirect("/login");
-  }
-
   const { code } = await params;
   const cleanCode = code.trim().toLowerCase();
 
   const supabase = getSupabaseServerClient();
   const { data } = await supabase
     .from("sessions")
-    .select("id, code, name, owner_id, is_active, created_at, closed_at")
+    .select(
+      "id, code, name, owner_id, is_active, language, created_at, closed_at"
+    )
     .eq("code", cleanCode)
     .maybeSingle();
 
@@ -43,16 +41,24 @@ export default async function HostRemotePage({ params }: PageProps) {
     notFound();
   }
 
-  if (session.owner_id !== user.id) {
-    redirect("/dashboard");
+  const auth = await authorizeSessionHost({
+    code: session.code,
+    owner_id: session.owner_id,
+  });
+
+  if (!auth.authorized) {
+    redirect(`/s/${session.code}`);
   }
+
+  const expired = await syncSessionExpiry(supabase, session);
+  const effectiveIsActive = session.is_active && !expired;
 
   const [{ publicUrl, qrDataUrl }, { data: queueData }] = await Promise.all([
     generateSessionQrDataUrl(session.code),
     supabase
       .from("queue_items")
       .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, position, status, created_at"
+        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
       )
       .eq("session_id", session.id)
       .order("position", { ascending: true })
@@ -64,11 +70,11 @@ export default async function HostRemotePage({ params }: PageProps) {
       sessionId={session.id}
       code={session.code}
       name={session.name}
-      initialIsActive={session.is_active}
+      initialIsActive={effectiveIsActive}
       initialQueue={(queueData ?? []) as QueueItem[]}
       publicUrl={publicUrl}
       qrDataUrl={qrDataUrl}
-      hostDisplayName={user.display_name || user.username}
+      hostDisplayName={auth.user?.display_name || auth.user?.username || "Host"}
     />
   );
 }

@@ -31,10 +31,9 @@ import {
   Shuffle,
   SkipForward,
   Sparkles,
-  User,
   X,
 } from "lucide-react";
-import type { QueueItem, Song } from "@/lib/database.types";
+import type { AppLocale, QueueItem, Song } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useSessionQueueRealtime } from "@/hooks/useSessionQueueRealtime";
 import {
@@ -45,28 +44,39 @@ import { SessionQrCard } from "@/components/SessionQrCard";
 import { CatalogSearchWidget } from "@/components/CatalogSearchWidget";
 import { SoundEqualizer } from "@/components/SoundEqualizer";
 import { PartyBurst } from "@/components/PartyBurst";
+import { GuestAvatar } from "@/components/GuestAvatar";
+import { LanguageToggle } from "@/components/LanguageToggle";
+import { I18nProvider, useI18n } from "@/lib/i18n/I18nProvider";
+import { formatMessage, type Locale } from "@/lib/i18n/dictionary";
 
 interface HostScreenClientProps {
   sessionId: string;
   code: string;
   name: string;
   initialIsActive: boolean;
+  expiresAt: string;
+  initialLanguage: AppLocale;
   initialQueue: QueueItem[];
   publicUrl: string;
   qrDataUrl: string;
   hostDisplayName: string;
+  isAuthenticatedHost: boolean;
 }
 
-export function HostScreenClient({
+function HostScreenInner({
   sessionId,
   code,
   name,
   initialIsActive,
+  expiresAt,
   initialQueue,
   publicUrl,
   qrDataUrl,
   hostDisplayName,
-}: HostScreenClientProps) {
+  isAuthenticatedHost,
+}: Omit<HostScreenClientProps, "initialLanguage">) {
+  const { locale, t } = useI18n();
+
   const {
     playingItem,
     pendingItems,
@@ -80,6 +90,7 @@ export function HostScreenClient({
     sessionCode: code,
     initialItems: initialQueue,
     initialIsActive,
+    expiresAt,
   });
 
   const playerRef = useRef<YouTubeKaraokePlayerHandle | null>(null);
@@ -170,22 +181,19 @@ export function HostScreenClient({
         } else if (rootEl.webkitRequestFullscreen) {
           await rootEl.webkitRequestFullscreen();
         } else {
-          showToast(
-            "info",
-            "Este navegador no permite activar pantalla completa automáticamente."
-          );
+          showToast("info", t.host.fullscreenUnsupported);
         }
       }
     } catch {
-      showToast(
-        "info",
-        "No se pudo cambiar a pantalla completa en este navegador."
-      );
+      showToast("info", t.host.fullscreenFailed);
     }
-  }, [showToast]);
+  }, [showToast, t.host.fullscreenFailed, t.host.fullscreenUnsupported]);
 
   const advanceQueue = useCallback(
-    async (markAs: "played" | "skipped" = "played", expectedItemId?: string) => {
+    async (
+      markAs: "played" | "skipped" = "played",
+      expectedItemId?: string
+    ) => {
       if (advancingRef.current) return;
       if (expectedItemId && lastHandledItemRef.current === expectedItemId) {
         return;
@@ -198,30 +206,39 @@ export function HostScreenClient({
       setAdvancing(true);
 
       try {
-        const response = await fetch(`/api/sessions/${code}/queue/advance`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ markAs }),
-        });
+        const response = await fetch(
+          `/api/sessions/${code}/queue/advance?lang=${locale}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ markAs }),
+          }
+        );
 
         if (!response.ok) {
           const data = (await response.json().catch(() => ({}))) as {
             error?: string;
           };
-          showToast("error", data.error || "No se pudo avanzar la cola.");
+          showToast("error", data.error || t.host.toastAdvanceError);
         }
         await refreshQueue();
       } catch {
-        showToast("error", "Error de conexión al avanzar la cola.");
+        showToast("error", t.host.toastAdvanceNetworkError);
       } finally {
         advancingRef.current = false;
         setAdvancing(false);
       }
     },
-    [code, refreshQueue, showToast]
+    [
+      code,
+      locale,
+      refreshQueue,
+      showToast,
+      t.host.toastAdvanceError,
+      t.host.toastAdvanceNetworkError,
+    ]
   );
 
-  // Al montar o al llegar una canción cuando no hay nada sonando, promover la primera 'pending'
   useEffect(() => {
     if (!isActive) return;
     if (!playingItem && pendingItems.length > 0 && !advancingRef.current) {
@@ -240,11 +257,11 @@ export function HostScreenClient({
     (failedItemId: string, errorCode: number) => {
       showToast(
         "error",
-        `El video falló en el reproductor (código ${errorCode}). Saltando automáticamente...`
+        formatMessage(t.host.toastVideoError, { code: errorCode })
       );
       void advanceQueue("skipped", failedItemId);
     },
-    [advanceQueue, showToast]
+    [advanceQueue, showToast, t.host.toastVideoError]
   );
 
   // Escuchar comandos enviados desde el control remoto móvil (/remote/[code])
@@ -293,7 +310,6 @@ export function HostScreenClient({
       const key = event.key;
       const codeNum = event.keyCode;
 
-      // Play / Pause (control Samsung TV: 415 Play, 19 Pause, 10252 PlayPause)
       if (
         key === "MediaPlayPause" ||
         key === "MediaPlay" ||
@@ -308,7 +324,6 @@ export function HostScreenClient({
         return;
       }
 
-      // Siguiente canción (MediaTrackNext, MediaFastForward 417, tecla N)
       if (
         key === "MediaTrackNext" ||
         key === "MediaFastForward" ||
@@ -350,7 +365,7 @@ export function HostScreenClient({
   ) {
     setBusyActionId(itemId);
     try {
-      const response = await fetch(`/api/queue/${itemId}`, {
+      const response = await fetch(`/api/queue/${itemId}?lang=${locale}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
@@ -360,7 +375,7 @@ export function HostScreenClient({
         const data = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        showToast("error", data.error || "No se pudo actualizar la cola.");
+        showToast("error", data.error || t.host.toastUpdateQueueError);
         return;
       }
 
@@ -369,7 +384,7 @@ export function HostScreenClient({
       }
       await refreshQueue();
     } catch {
-      showToast("error", "Error de conexión al modificar la cola.");
+      showToast("error", t.host.toastUpdateQueueNetworkError);
     } finally {
       setBusyActionId(null);
     }
@@ -386,7 +401,9 @@ export function HostScreenClient({
           youtubeVideoId: song.youtube_video_id,
           title: song.title,
           artist: song.artist,
-          requestedBy: hostRequestName.trim() || hostDisplayName || "Anfitrión",
+          requestedBy:
+            hostRequestName.trim() || hostDisplayName || t.host.hostFallback,
+          language: locale,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as {
@@ -396,17 +413,20 @@ export function HostScreenClient({
       if (!response.ok) {
         return {
           ok: false,
-          message: data.error || "No se pudo agregar la canción.",
+          message: data.error || t.host.toastAddSongError,
         };
       }
       showToast(
         "success",
-        `"${song.title}" agregada a la cola (#${data.queuePosition ?? 1}).`
+        formatMessage(t.host.toastAddSongSuccess, {
+          title: song.title,
+          pos: data.queuePosition ?? 1,
+        })
       );
       await refreshQueue();
       return { ok: true };
     } catch {
-      return { ok: false, message: "Error de conexión al agregar la canción." };
+      return { ok: false, message: t.host.toastAddSongNetworkError };
     }
   }
 
@@ -414,20 +434,23 @@ export function HostScreenClient({
     if (pendingItems.length <= 1 || shuffling) return;
     setShuffling(true);
     try {
-      const response = await fetch(`/api/sessions/${code}/queue/shuffle`, {
-        method: "POST",
-      });
+      const response = await fetch(
+        `/api/sessions/${code}/queue/shuffle?lang=${locale}`,
+        {
+          method: "POST",
+        }
+      );
       if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
-        showToast("error", data.error || "No se pudo mezclar la cola.");
+        showToast("error", data.error || t.host.toastShuffleError);
         return;
       }
-      showToast("success", "Cola mezclada por turnos justos.");
+      showToast("success", t.host.toastShuffleSuccess);
       await refreshQueue();
     } catch {
-      showToast("error", "Error de conexión al mezclar la cola.");
+      showToast("error", t.host.toastShuffleNetworkError);
     } finally {
       setShuffling(false);
     }
@@ -435,20 +458,20 @@ export function HostScreenClient({
 
   async function handleCloseSession() {
     const confirmed = window.confirm(
-      `¿Cerrar la sesión "${name}"? Los invitados verán "Esta sesión terminó" y ya no podrán agregar canciones.`
+      formatMessage(t.host.closeSessionConfirm, { name })
     );
     if (!confirmed) return;
 
     setClosing(true);
     try {
-      const response = await fetch(`/api/sessions/${code}/close`, {
+      const response = await fetch(`/api/sessions/${code}/close?lang=${locale}`, {
         method: "POST",
       });
       if (response.ok) {
         setIsActive(false);
-        showToast("info", "Sesión cerrada correctamente.");
+        showToast("info", t.host.sessionClosedToast);
       } else {
-        showToast("error", "No se pudo cerrar la sesión.");
+        showToast("error", t.host.closeSessionError);
       }
     } finally {
       setClosing(false);
@@ -456,6 +479,8 @@ export function HostScreenClient({
   }
 
   const totalInQueue = pendingItems.length + (playingItem ? 1 : 0);
+  const currentSingerName =
+    playingItem?.requested_by || t.host.guestFallback;
 
   return (
     <div className="min-h-dvh bg-canvas px-4 py-4 sm:px-6 lg:px-8">
@@ -465,11 +490,11 @@ export function HostScreenClient({
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
-              href="/dashboard"
+              href={isAuthenticatedHost ? "/dashboard" : "/"}
               className="btn-party inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-3.5 py-2 text-sm font-medium text-ink-secondary hover:border-white/20 hover:bg-elevated hover:text-ink"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Dashboard
+              {isAuthenticatedHost ? t.host.backDashboard : t.host.backHome}
             </Link>
             <div className="hidden items-center gap-2 sm:flex">
               <PartyPopper className="h-5 w-5 text-stage" aria-hidden="true" />
@@ -484,7 +509,9 @@ export function HostScreenClient({
               type="button"
               onClick={() => setShowQueueDrawer((prev) => !prev)}
               aria-pressed={showQueueDrawer}
-              title={showQueueDrawer ? "Recoger cola" : "Mostrar cola"}
+              title={
+                showQueueDrawer ? t.host.hideQueueTitle : t.host.showQueueTitle
+              }
               className={`btn-party inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 showQueueDrawer
                   ? "border-stage/40 bg-stage/15 text-stage"
@@ -496,14 +523,18 @@ export function HostScreenClient({
               ) : (
                 <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
               )}
-              <span>Cola ({pendingItems.length})</span>
+              <span>
+                {formatMessage(t.host.queueButton, {
+                  count: pendingItems.length,
+                })}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowQrDrawer((prev) => !prev)}
               aria-pressed={showQrDrawer}
-              title={showQrDrawer ? "Recoger QR" : "Mostrar QR"}
+              title={showQrDrawer ? t.host.hideQrTitle : t.host.showQrTitle}
               className={`btn-party inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 showQrDrawer
                   ? "border-stage/40 bg-stage/15 text-stage"
@@ -511,7 +542,7 @@ export function HostScreenClient({
               }`}
             >
               <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>QR</span>
+              <span>{t.host.qrButton}</span>
               {showQrDrawer ? (
                 <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
@@ -519,18 +550,18 @@ export function HostScreenClient({
               )}
             </button>
 
-            {(showQueueDrawer || showQrDrawer) ? (
+            {showQueueDrawer || showQrDrawer ? (
               <button
                 type="button"
                 onClick={() => {
                   setShowQueueDrawer(false);
                   setShowQrDrawer(false);
                 }}
-                title="Recoger ambos paneles para ampliar el video"
+                title={t.host.expandVideoTitle}
                 className="btn-party hidden items-center gap-1.5 rounded-xl border border-white/10 bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:border-white/20 hover:bg-elevated hover:text-ink sm:inline-flex"
               >
                 <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Ampliar video
+                {t.host.expandVideo}
               </button>
             ) : (
               <button
@@ -539,10 +570,10 @@ export function HostScreenClient({
                   setShowQueueDrawer(true);
                   setShowQrDrawer(true);
                 }}
-                title="Mostrar cola y QR"
+                title={t.host.showPanelsTitle}
                 className="btn-party hidden items-center gap-1.5 rounded-xl border border-stage/40 bg-stage/15 px-3 py-1.5 text-xs font-semibold text-stage hover:bg-stage/25 sm:inline-flex"
               >
-                Mostrar paneles
+                {t.host.showPanels}
               </button>
             )}
 
@@ -552,8 +583,8 @@ export function HostScreenClient({
               aria-pressed={isAppFullscreen}
               title={
                 isAppFullscreen
-                  ? "Salir de pantalla completa (mostrar barra del navegador)"
-                  : "Ampliar app completa en la pantalla (oculta barra del navegador)"
+                  ? t.host.fullscreenExitTitle
+                  : t.host.fullscreenEnterTitle
               }
               className={`btn-party inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 isAppFullscreen
@@ -564,12 +595,12 @@ export function HostScreenClient({
               {isAppFullscreen ? (
                 <>
                   <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Salir pantalla completa</span>
+                  <span>{t.host.fullscreenExit}</span>
                 </>
               ) : (
                 <>
                   <Expand className="h-3.5 w-3.5 text-stage" aria-hidden="true" />
-                  <span>Pantalla completa</span>
+                  <span>{t.host.fullscreenEnter}</span>
                 </>
               )}
             </button>
@@ -585,16 +616,48 @@ export function HostScreenClient({
                 className={`h-3.5 w-3.5 ${connected ? "animate-pulse" : ""}`}
                 aria-hidden="true"
               />
-              {connected ? "En vivo" : "Conectando..."}
+              {connected ? t.host.live : t.host.connecting}
             </span>
 
             {!isActive && (
               <span className="rounded-xl bg-live/15 px-3 py-1.5 text-xs font-semibold text-live">
-                Sesión cerrada
+                {t.host.sessionEndedBadge}
               </span>
             )}
+
+            <LanguageToggle />
           </div>
         </header>
+
+        {/* Aviso prominente si la sesión terminó o expiró (12h) */}
+        {!isActive && (
+          <div
+            role="status"
+            className="animate-toast-in mb-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-live/35 bg-live/15 px-5 py-4"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle
+                className="mt-0.5 h-5 w-5 shrink-0 text-live"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="text-base font-bold text-ink">
+                  {t.host.sessionEndedTitle}
+                </p>
+                <p className="mt-0.5 text-sm text-ink-secondary">
+                  {t.host.sessionEndedDescription}
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/"
+              className="btn-party inline-flex items-center gap-2 rounded-xl bg-stage px-4 py-2.5 text-sm font-bold text-canvas hover:bg-stage-hover"
+            >
+              <Mic2 className="h-4 w-4" aria-hidden="true" />
+              {t.host.startNewSession}
+            </Link>
+          </div>
+        )}
 
         {/* Notificación flotante */}
         {toast && (
@@ -610,16 +673,22 @@ export function HostScreenClient({
           >
             <div className="flex items-center gap-2">
               {toast.type === "error" ? (
-                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
               ) : (
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <CheckCircle2
+                  className="h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
               )}
               <span>{toast.text}</span>
             </div>
             <button
               type="button"
               onClick={() => setToast(null)}
-              aria-label="Cerrar aviso"
+              aria-label={t.host.closeToastAriaLabel}
               className="rounded p-1 hover:bg-black/20"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -637,16 +706,21 @@ export function HostScreenClient({
           >
             {/* DRAWER 1 — La cola */}
             <aside
-              aria-label="Cola de canciones"
+              aria-label={t.host.queueAriaLabel}
               className={`surface-card flex-col rounded-2xl p-5 ${
                 showQueueDrawer ? "flex" : "hidden"
               }`}
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3.5">
                 <div className="flex items-center gap-2">
-                  <ListMusic className="h-5 w-5 text-stage" aria-hidden="true" />
+                  <ListMusic
+                    className="h-5 w-5 text-stage"
+                    aria-hidden="true"
+                  />
                   <h2 className="text-base font-bold uppercase tracking-wider text-ink">
-                    Cola ({pendingItems.length})
+                    {formatMessage(t.host.queueHeading, {
+                      count: pendingItems.length,
+                    })}
                   </h2>
                 </div>
 
@@ -659,8 +733,8 @@ export function HostScreenClient({
                         setBurstKey((prev) => prev + 1);
                         void handleShuffleQueue();
                       }}
-                      title="Mezclar turnos al azar (sin repetir cantante seguido)"
-                      aria-label="Mezclar cola por turnos justos"
+                      title={t.host.shuffleTitle}
+                      aria-label={t.host.shuffleAriaLabel}
                       className="btn-party inline-flex items-center gap-1 rounded-lg border border-white/10 bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink-secondary hover:border-stage/40 hover:bg-elevated hover:text-ink disabled:opacity-40"
                     >
                       {shuffling ? (
@@ -683,14 +757,14 @@ export function HostScreenClient({
                       className="btn-party inline-flex items-center gap-1 rounded-lg bg-stage px-3 py-1.5 text-xs font-bold text-canvas hover:bg-stage-hover"
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      Agregar
+                      {t.host.addButton}
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setShowQueueDrawer(false)}
-                    title="Recoger cola"
-                    aria-label="Recoger panel de cola"
+                    title={t.host.hideQueueTitle}
+                    aria-label={t.host.hideQueueTitle}
                     className="btn-party rounded-lg border border-white/10 bg-surface p-1.5 text-ink-muted hover:bg-elevated hover:text-ink"
                   >
                     <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
@@ -701,8 +775,11 @@ export function HostScreenClient({
               {/* Ahora suena */}
               <div className="mt-4">
                 <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-stage">
-                  <SoundEqualizer active={Boolean(playingItem && isVideoPlaying)} size="sm" />
-                  Ahora suena
+                  <SoundEqualizer
+                    active={Boolean(playingItem && isVideoPlaying)}
+                    size="sm"
+                  />
+                  {t.host.nowPlayingLabel}
                 </p>
                 {playingItem ? (
                   <div className="animate-queue-in mt-2 rounded-xl border border-stage/30 bg-stage/10 p-3.5">
@@ -714,14 +791,19 @@ export function HostScreenClient({
                         {playingItem.artist}
                       </p>
                     )}
-                    <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-stage">
-                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                      {playingItem.requested_by || "Invitado"}
-                    </p>
+                    <div className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-stage">
+                      <GuestAvatar
+                        avatarId={playingItem.avatar_id}
+                        name={currentSingerName}
+                        size="xs"
+                      />
+                      <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{currentSingerName}</span>
+                    </div>
                   </div>
                 ) : (
                   <p className="mt-2 rounded-xl bg-canvas/60 px-3.5 py-3 text-sm text-ink-muted">
-                    Sin canción en reproducción
+                    {t.host.noSongPlaying}
                   </p>
                 )}
               </div>
@@ -733,26 +815,25 @@ export function HostScreenClient({
                 }`}
               >
                 <p className="text-xs font-semibold uppercase tracking-widest text-ink-muted">
-                  Siguientes ({pendingItems.length})
+                  {formatMessage(t.host.upNextHeading, {
+                    count: pendingItems.length,
+                  })}
                 </p>
 
                 {pendingItems.length === 0 ? (
                   <div className="mt-2 rounded-xl border border-dashed border-white/10 bg-canvas/40 px-4 py-6 text-center text-sm text-ink-muted">
-                    La fila está vacía 🎶 Pide una canción desde el QR o pulsa{" "}
-                    <strong className="text-ink">+ Agregar</strong>.
+                    {t.host.emptyQueueBefore}
+                    <strong className="text-ink">
+                      {t.host.emptyQueueAction}
+                    </strong>
+                    .
                   </div>
                 ) : (
                   <ol className="mt-2 space-y-2">
                     {pendingItems.map((item, idx) => {
                       const isBusy = busyActionId === item.id;
-                      const medal =
-                        idx === 0
-                          ? "🥇"
-                          : idx === 1
-                            ? "🥈"
-                            : idx === 2
-                              ? "🥉"
-                              : null;
+                      const singerName =
+                        item.requested_by || t.host.guestFallback;
 
                       return (
                         <li
@@ -762,7 +843,7 @@ export function HostScreenClient({
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex min-w-0 items-start gap-2.5">
                               <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-elevated font-mono text-xs font-bold text-stage">
-                                {medal ?? idx + 1}
+                                {idx + 1}
                               </span>
                               <div className="min-w-0">
                                 <p className="line-clamp-2 text-sm font-semibold leading-snug text-ink">
@@ -773,9 +854,14 @@ export function HostScreenClient({
                                     {item.artist}
                                   </p>
                                 )}
-                                <p className="mt-1 text-xs font-medium text-ink-muted">
-                                  🎤 {item.requested_by || "Invitado"}
-                                </p>
+                                <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+                                  <GuestAvatar
+                                    avatarId={item.avatar_id}
+                                    name={singerName}
+                                    size="xs"
+                                  />
+                                  <span className="truncate">{singerName}</span>
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -786,8 +872,8 @@ export function HostScreenClient({
                               type="button"
                               disabled={isBusy || idx === 0}
                               onClick={() => handleItemAction(item.id, "up")}
-                              title="Subir en la cola"
-                              aria-label={`Subir ${item.title}`}
+                              title={t.host.moveUpTitle}
+                              aria-label={`${t.host.moveUpTitle}: ${item.title}`}
                               className="btn-party rounded-lg border border-white/10 bg-surface p-1.5 text-ink-secondary hover:bg-elevated hover:text-ink disabled:opacity-30"
                             >
                               <ArrowUp className="h-4 w-4" aria-hidden="true" />
@@ -795,13 +881,18 @@ export function HostScreenClient({
 
                             <button
                               type="button"
-                              disabled={isBusy || idx === pendingItems.length - 1}
+                              disabled={
+                                isBusy || idx === pendingItems.length - 1
+                              }
                               onClick={() => handleItemAction(item.id, "down")}
-                              title="Bajar en la cola"
-                              aria-label={`Bajar ${item.title}`}
+                              title={t.host.moveDownTitle}
+                              aria-label={`${t.host.moveDownTitle}: ${item.title}`}
                               className="btn-party rounded-lg border border-white/10 bg-surface p-1.5 text-ink-secondary hover:bg-elevated hover:text-ink disabled:opacity-30"
                             >
-                              <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                              <ArrowDown
+                                className="h-4 w-4"
+                                aria-hidden="true"
+                              />
                             </button>
 
                             <button
@@ -810,8 +901,8 @@ export function HostScreenClient({
                               onClick={() =>
                                 handleItemAction(item.id, "play-now")
                               }
-                              title="Reproducir ahora"
-                              aria-label={`Reproducir ahora ${item.title}`}
+                              title={t.host.playNowTitle}
+                              aria-label={`${t.host.playNowTitle}: ${item.title}`}
                               className="btn-party rounded-lg border border-stage/30 bg-stage/10 p-1.5 text-stage hover:bg-stage/20 disabled:opacity-30"
                             >
                               <Play className="h-4 w-4" aria-hidden="true" />
@@ -820,9 +911,11 @@ export function HostScreenClient({
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleItemAction(item.id, "remove")}
-                              title="Eliminar de la cola"
-                              aria-label={`Eliminar ${item.title}`}
+                              onClick={() =>
+                                handleItemAction(item.id, "remove")
+                              }
+                              title={t.host.removeTitle}
+                              aria-label={`${t.host.removeTitle}: ${item.title}`}
                               className="btn-party rounded-lg border border-live/25 bg-live/10 p-1.5 text-live hover:bg-live/20 disabled:opacity-30"
                             >
                               <X className="h-4 w-4" aria-hidden="true" />
@@ -841,7 +934,11 @@ export function HostScreenClient({
                     onClick={() => setShowHistory((prev) => !prev)}
                     className="flex w-full items-center justify-between text-xs font-semibold uppercase tracking-widest text-ink-muted hover:text-ink-secondary"
                   >
-                    <span>Ya sonaron ({historyItems.length})</span>
+                    <span>
+                      {formatMessage(t.host.historyHeading, {
+                        count: historyItems.length,
+                      })}
+                    </span>
                     {showHistory ? (
                       <ChevronUp className="h-4 w-4" aria-hidden="true" />
                     ) : (
@@ -853,27 +950,38 @@ export function HostScreenClient({
                     <ul className="mt-2.5 space-y-1.5">
                       {historyItems.length === 0 ? (
                         <li className="text-xs text-ink-muted">
-                          Todavía no ha terminado ninguna canción.
+                          {t.host.historyEmpty}
                         </li>
                       ) : (
-                        historyItems.map((item) => (
-                          <li
-                            key={item.id}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-canvas/50 px-3 py-2 text-xs text-ink-muted"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-medium text-ink-secondary">
-                                {item.title}
-                              </p>
-                              <p className="truncate">
-                                {item.requested_by || "Invitado"}
-                              </p>
-                            </div>
-                            <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px]">
-                              {item.status === "skipped" ? "Saltada" : "Sonó"}
-                            </span>
-                          </li>
-                        ))
+                        historyItems.map((item) => {
+                          const singerName =
+                            item.requested_by || t.host.guestFallback;
+                          return (
+                            <li
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-canvas/50 px-3 py-2 text-xs text-ink-muted"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <GuestAvatar
+                                  avatarId={item.avatar_id}
+                                  name={singerName}
+                                  size="xs"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate font-medium text-ink-secondary">
+                                    {item.title}
+                                  </p>
+                                  <p className="truncate">{singerName}</p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px]">
+                                {item.status === "skipped"
+                                  ? t.host.statusSkipped
+                                  : t.host.statusPlayed}
+                              </span>
+                            </li>
+                          );
+                        })
                       )}
                     </ul>
                   )}
@@ -883,7 +991,7 @@ export function HostScreenClient({
 
             {/* DRAWER 2 (debajo de la cola) — Panel de la sesión + QR */}
             <aside
-              aria-label="Panel de sesión y código QR"
+              aria-label={t.host.qrPanelAriaLabel}
               className={`surface-card flex-col justify-between gap-5 rounded-2xl p-5 ${
                 showQrDrawer ? "flex" : "hidden"
               }`}
@@ -895,15 +1003,17 @@ export function HostScreenClient({
                       {code}
                     </span>
                     <span className="rounded-lg bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-secondary">
-                      {totalInQueue} en cola
+                      {formatMessage(t.host.inQueueCount, {
+                        count: totalInQueue,
+                      })}
                     </span>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setShowQrDrawer(false)}
-                    title="Recoger panel QR"
-                    aria-label="Recoger panel QR"
+                    title={t.host.hideQrTitle}
+                    aria-label={t.host.hideQrTitle}
                     className="btn-party rounded-lg border border-white/10 bg-surface p-1.5 text-ink-muted hover:bg-elevated hover:text-ink"
                   >
                     <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -929,7 +1039,7 @@ export function HostScreenClient({
                     className="btn-party flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:border-white/20 hover:bg-elevated"
                   >
                     <Search className="h-4 w-4 text-stage" aria-hidden="true" />
-                    Buscar y agregar canción
+                    {t.host.searchAndAddButton}
                   </button>
                 )}
 
@@ -946,18 +1056,18 @@ export function HostScreenClient({
                           className="h-4 w-4 animate-spin"
                           aria-hidden="true"
                         />
-                        Cerrando...
+                        {t.host.closingSession}
                       </>
                     ) : (
                       <>
                         <PowerOff className="h-4 w-4" aria-hidden="true" />
-                        Cerrar sesión
+                        {t.host.closeSessionButton}
                       </>
                     )}
                   </button>
                 ) : (
                   <div className="rounded-xl border border-live/30 bg-live/10 px-4 py-2.5 text-center text-sm font-semibold text-live">
-                    Esta sesión terminó 🎤
+                    {t.host.sessionEndedTitle}
                   </div>
                 )}
               </div>
@@ -967,19 +1077,30 @@ export function HostScreenClient({
           {/* COLUMNA DERECHA — Reproductor YouTube 16:9 a ancho máximo + Controles grandes */}
           <main
             className={`order-1 flex min-w-0 flex-1 flex-col gap-5 lg:order-2 ${
-              !showQueueDrawer && !showQrDrawer ? "mx-auto w-full max-w-[1440px]" : ""
+              !showQueueDrawer && !showQrDrawer
+                ? "mx-auto w-full max-w-[1440px]"
+                : ""
             }`}
           >
             <YouTubeKaraokePlayer
               ref={playerRef}
               videoId={playingItem?.youtube_video_id ?? null}
               queueItemId={playingItem?.id ?? null}
+              nowSinging={
+                playingItem
+                  ? {
+                      singerName: currentSingerName,
+                      avatarId: playingItem.avatar_id,
+                      songTitle: playingItem.title,
+                    }
+                  : null
+              }
               onEnded={handleVideoEnded}
               onError={handleVideoError}
               onPlayStateChange={setIsVideoPlaying}
             />
 
-            {/* Info actual (cantante grande) + Aviso neón del próximo cantante + Controles TV */}
+            {/* Info actual (avatar + cantante grande) + Aviso neón del próximo cantante + Controles TV */}
             <section className="surface-card rounded-2xl p-6">
               <div className="flex flex-col gap-5">
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch">
@@ -995,7 +1116,9 @@ export function HostScreenClient({
                         ) : (
                           <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {playingItem ? "Cantando ahora" : "En espera"}
+                        {playingItem
+                          ? t.host.singingNowBadge
+                          : t.host.standbyBadge}
                       </span>
                       {playingItem && (
                         <SoundEqualizer active={isVideoPlaying} size="md" />
@@ -1003,36 +1126,34 @@ export function HostScreenClient({
                     </div>
 
                     {playingItem ? (
-                      <>
-                        <p className="mt-2.5 flex items-center gap-2 text-2xl font-black tracking-tight text-stage sm:text-3xl lg:text-4xl">
-                          <User
-                            className="h-7 w-7 shrink-0 sm:h-8 sm:w-8"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">
-                            {playingItem.requested_by || "Invitado"}
-                          </span>
-                          <span aria-hidden="true" className="text-2xl">
-                            🎤
-                          </span>
-                        </p>
-                        <h1 className="mt-1.5 line-clamp-2 text-lg font-bold leading-snug text-ink sm:text-xl lg:text-2xl">
-                          {playingItem.title}
-                        </h1>
-                        {playingItem.artist && (
-                          <p className="mt-0.5 truncate text-sm text-ink-secondary sm:text-base">
-                            {playingItem.artist}
+                      <div className="mt-3 flex items-center gap-4">
+                        <GuestAvatar
+                          avatarId={playingItem.avatar_id}
+                          name={currentSingerName}
+                          size="xl"
+                          className="ring-stage/60"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-2xl font-black tracking-tight text-stage sm:text-3xl lg:text-4xl">
+                            {currentSingerName}
                           </p>
-                        )}
-                      </>
+                          <h1 className="mt-1 line-clamp-2 text-lg font-bold leading-snug text-ink sm:text-xl lg:text-2xl">
+                            {playingItem.title}
+                          </h1>
+                          {playingItem.artist && (
+                            <p className="mt-0.5 truncate text-sm text-ink-secondary sm:text-base">
+                              {playingItem.artist}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     ) : (
                       <>
                         <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
                           {name}
                         </h1>
                         <p className="mt-1 text-sm text-ink-secondary sm:text-base">
-                          Agrega canciones desde el QR para iniciar el
-                          espectáculo 🎉
+                          {t.host.standbyHint}
                         </p>
                       </>
                     )}
@@ -1045,29 +1166,45 @@ export function HostScreenClient({
                       className="neon-next-box flex flex-col justify-center rounded-2xl p-4 sm:p-5 xl:col-span-5"
                     >
                       <p className="neon-next-label flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.18em]">
-                        <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        ¡Prepárate! Siguiente en cantar
+                        <Sparkles
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        {t.host.nextUpNeonLabel}
                       </p>
-                      <p className="neon-next-name mt-2 truncate text-2xl font-black uppercase tracking-wide sm:text-3xl lg:text-4xl">
-                        ⚡ {pendingItems[0].requested_by || "Invitado"}
-                      </p>
-                      <p className="mt-1.5 line-clamp-1 text-sm font-semibold text-cyan-100/90 sm:text-base">
-                        🎵 {pendingItems[0].title}
-                        {pendingItems[0].artist
-                          ? ` — ${pendingItems[0].artist}`
-                          : ""}
-                      </p>
+                      <div className="mt-2.5 flex items-center gap-3">
+                        <GuestAvatar
+                          avatarId={pendingItems[0].avatar_id}
+                          name={
+                            pendingItems[0].requested_by || t.host.guestFallback
+                          }
+                          size="lg"
+                          className="ring-cyan-400/70"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="neon-next-name truncate text-2xl font-black uppercase tracking-wide sm:text-3xl">
+                            {pendingItems[0].requested_by ||
+                              t.host.guestFallback}
+                          </p>
+                          <p className="mt-1 line-clamp-1 text-sm font-semibold text-cyan-100/90 sm:text-base">
+                            {pendingItems[0].title}
+                            {pendingItems[0].artist
+                              ? ` — ${pendingItems[0].artist}`
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   ) : (
                     <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/15 bg-canvas/50 p-4 text-center sm:p-5 xl:col-span-5">
                       <p className="text-xs font-bold uppercase tracking-widest text-ink-muted">
-                        Siguiente turno libre ✨
+                        {t.host.nextUpEmptyLabel}
                       </p>
                       <p className="mt-1.5 text-base font-semibold text-ink-secondary">
-                        ¿Quién se anima a cantar después? 🎤
+                        {t.host.nextUpEmptyPrompt}
                       </p>
                       <p className="mt-1 text-xs text-ink-muted">
-                        Escanea el QR para pedir tu canción
+                        {t.host.nextUpEmptyHint}
                       </p>
                     </div>
                   )}
@@ -1083,13 +1220,19 @@ export function HostScreenClient({
                   >
                     {isVideoPlaying ? (
                       <>
-                        <Pause className="h-5 w-5 text-stage" aria-hidden="true" />
-                        Pausar
+                        <Pause
+                          className="h-5 w-5 text-stage"
+                          aria-hidden="true"
+                        />
+                        {t.host.pauseButton}
                       </>
                     ) : (
                       <>
-                        <Play className="h-5 w-5 text-stage" aria-hidden="true" />
-                        Reanudar
+                        <Play
+                          className="h-5 w-5 text-stage"
+                          aria-hidden="true"
+                        />
+                        {t.host.resumeButton}
                       </>
                     )}
                   </button>
@@ -1110,7 +1253,7 @@ export function HostScreenClient({
                     ) : (
                       <SkipForward className="h-5 w-5" aria-hidden="true" />
                     )}
-                    Siguiente
+                    {t.host.nextButton}
                   </button>
 
                   <button
@@ -1119,8 +1262,11 @@ export function HostScreenClient({
                     onClick={() => playerRef.current?.requestFullscreen()}
                     className="btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-elevated px-5 py-4 text-base font-bold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <Maximize2 className="h-5 w-5 text-stage" aria-hidden="true" />
-                    Solo video
+                    <Maximize2
+                      className="h-5 w-5 text-stage"
+                      aria-hidden="true"
+                    />
+                    {t.host.videoOnlyButton}
                   </button>
                 </div>
               </div>
@@ -1145,7 +1291,7 @@ export function HostScreenClient({
             <button
               type="button"
               onClick={() => setShowSearchModal(false)}
-              aria-label="Cerrar buscador"
+              aria-label={t.host.closeSearchAriaLabel}
               className="absolute right-4 top-4 rounded-lg p-2 text-ink-muted hover:bg-elevated hover:text-ink"
             >
               <X className="h-5 w-5" aria-hidden="true" />
@@ -1155,15 +1301,15 @@ export function HostScreenClient({
               id="host-search-modal-title"
               className="text-xl font-bold text-ink"
             >
-              Agregar canción a la cola
+              {t.host.searchModalTitle}
             </h2>
 
-            <div className="mt-3 mb-4 flex items-center gap-3">
+            <div className="mb-4 mt-3 flex items-center gap-3">
               <label
                 htmlFor="host-requested-by"
                 className="shrink-0 text-xs font-medium uppercase tracking-wider text-ink-secondary"
               >
-                ¿Quién canta?
+                {t.host.whoIsSingingLabel}
               </label>
               <input
                 id="host-requested-by"
@@ -1171,7 +1317,7 @@ export function HostScreenClient({
                 maxLength={30}
                 value={hostRequestName}
                 onChange={(e) => setHostRequestName(e.target.value)}
-                placeholder="Anfitrión"
+                placeholder={t.host.hostPlaceholder}
                 className="w-full max-w-xs rounded-lg border border-white/10 bg-canvas px-3 py-1.5 text-sm text-ink focus:border-stage focus:outline-none"
               />
             </div>
@@ -1183,5 +1329,40 @@ export function HostScreenClient({
         </div>
       )}
     </div>
+  );
+}
+
+export function HostScreenClient(props: HostScreenClientProps) {
+  const handleHostLanguageChange = useCallback(
+    (nextLocale: Locale) => {
+      void fetch(`/api/sessions/${props.code}/language`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: nextLocale }),
+      }).catch(() => {
+        // Mejor esfuerzo: no interrumpir la pantalla del anfitrión
+      });
+    },
+    [props.code]
+  );
+
+  return (
+    <I18nProvider
+      sessionDefaultLocale={props.initialLanguage}
+      onLocaleChange={handleHostLanguageChange}
+    >
+      <HostScreenInner
+        sessionId={props.sessionId}
+        code={props.code}
+        name={props.name}
+        initialIsActive={props.initialIsActive}
+        expiresAt={props.expiresAt}
+        initialQueue={props.initialQueue}
+        publicUrl={props.publicUrl}
+        qrDataUrl={props.qrDataUrl}
+        hostDisplayName={props.hostDisplayName}
+        isAuthenticatedHost={props.isAuthenticatedHost}
+      />
+    </I18nProvider>
   );
 }

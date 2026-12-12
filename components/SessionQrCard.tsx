@@ -9,6 +9,7 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n/I18nProvider";
 
 interface SessionQrCardProps {
   code: string;
@@ -25,6 +26,7 @@ export function SessionQrCard({
   initialQrDataUrl,
   compact = false,
 }: SessionQrCardProps) {
+  const { t } = useI18n();
   const [publicUrl, setPublicUrl] = useState(initialPublicUrl);
   const [qrDataUrl, setQrDataUrl] = useState(initialQrDataUrl);
   const [regenerating, setRegenerating] = useState(false);
@@ -37,7 +39,7 @@ export function SessionQrCard({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError("No se pudo copiar el enlace automáticamente.");
+      setError(t.qrCard.copyError);
     }
   }
 
@@ -54,13 +56,13 @@ export function SessionQrCard({
         error?: string;
       };
       if (!response.ok || !data.qrDataUrl || !data.publicUrl) {
-        setError(data.error || "No se pudo regenerar el QR.");
+        setError(data.error || t.qrCard.regenerateError);
         return;
       }
       setPublicUrl(data.publicUrl);
       setQrDataUrl(data.qrDataUrl);
     } catch {
-      setError("Error de conexión al regenerar el QR.");
+      setError(t.qrCard.regenerateNetworkError);
     } finally {
       setRegenerating(false);
     }
@@ -78,13 +80,13 @@ export function SessionQrCard({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={qrDataUrl}
-          alt={`Código QR para la sesión ${name}`}
+          alt={`${t.qrCard.altPrefix} ${name}`}
           className="h-auto w-full rounded-lg"
         />
       </div>
 
       <p className="mt-4 text-base font-semibold text-ink">
-        Escanea para pedir tu canción
+        {t.qrCard.scanPrompt}
       </p>
 
       <a
@@ -108,12 +110,12 @@ export function SessionQrCard({
           {copied ? (
             <>
               <Check className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
-              ¡Copiado!
+              {t.qrCard.copied}
             </>
           ) : (
             <>
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-              Copiar enlace
+              {t.qrCard.copyLink}
             </>
           )}
         </button>
@@ -129,7 +131,7 @@ export function SessionQrCard({
           ) : (
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           )}
-          Regenerar QR
+          {t.qrCard.regenerateQr}
         </button>
 
         <a
@@ -138,7 +140,7 @@ export function SessionQrCard({
           className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-surface px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:border-white/20 hover:bg-elevated hover:text-ink"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          PNG
+          {t.qrCard.downloadPng}
         </a>
       </div>
     </div>

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
-  Disc3,
   ListMusic,
   PartyPopper,
   Radio,
@@ -11,52 +10,71 @@ import {
   Sparkles,
   User,
 } from "lucide-react";
-import type { QueueItem, Song } from "@/lib/database.types";
+import type { AppLocale, QueueItem, Song } from "@/lib/database.types";
 import { useSessionQueueRealtime } from "@/hooks/useSessionQueueRealtime";
 import { CatalogSearchWidget } from "@/components/CatalogSearchWidget";
 import { SoundEqualizer } from "@/components/SoundEqualizer";
 import { PartyBurst } from "@/components/PartyBurst";
+import { GuestAvatar } from "@/components/GuestAvatar";
+import { AvatarPicker } from "@/components/AvatarPicker";
+import { LanguageToggle } from "@/components/LanguageToggle";
+import { I18nProvider, useI18n } from "@/lib/i18n/I18nProvider";
+import { formatMessage } from "@/lib/i18n/dictionary";
+import { isValidAvatarId, resolveAvatar } from "@/lib/avatars";
 
 const GUEST_NAME_STORAGE_KEY = "karaoke_guest_name";
+const GUEST_AVATAR_STORAGE_KEY = "karaoke_guest_avatar";
 
 interface GuestScreenClientProps {
   sessionId: string;
   code: string;
   name: string;
   initialIsActive: boolean;
+  expiresAt: string;
+  initialLanguage: AppLocale;
   initialQueue: QueueItem[];
   initialSongs: Song[];
   initialArtists: string[];
   initialGenres: string[];
 }
 
-export function GuestScreenClient({
+function GuestScreenInner({
   sessionId,
   code,
   name,
   initialIsActive,
+  expiresAt,
   initialQueue,
   initialSongs,
   initialArtists,
   initialGenres,
-}: GuestScreenClientProps) {
+}: Omit<GuestScreenClientProps, "initialLanguage">) {
+  const { locale, t } = useI18n();
+
   const { playingItem, pendingItems, isActive, connected, refreshQueue } =
     useSessionQueueRealtime({
       sessionId,
       sessionCode: code,
       initialItems: initialQueue,
       initialIsActive,
+      expiresAt,
     });
 
   const [guestName, setGuestName] = useState("");
+  const [selectedAvatarId, setSelectedAvatarId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"search" | "queue">("search");
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [burstKey, setBurstKey] = useState(0);
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(GUEST_NAME_STORAGE_KEY);
-      if (saved) setGuestName(saved.slice(0, 30));
+      const savedName = window.localStorage.getItem(GUEST_NAME_STORAGE_KEY);
+      if (savedName) setGuestName(savedName.slice(0, 30));
+
+      const savedAvatar = window.localStorage.getItem(GUEST_AVATAR_STORAGE_KEY);
+      if (isValidAvatarId(savedAvatar)) {
+        setSelectedAvatarId(savedAvatar);
+      }
     } catch {
       // Ignorar si localStorage no está disponible
     }
@@ -67,6 +85,15 @@ export function GuestScreenClient({
     setGuestName(clean);
     try {
       window.localStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
+    } catch {
+      // Ignorar
+    }
+  }
+
+  function handleAvatarSelect(avatarId: string) {
+    setSelectedAvatarId(avatarId);
+    try {
+      window.localStorage.setItem(GUEST_AVATAR_STORAGE_KEY, avatarId);
     } catch {
       // Ignorar
     }
@@ -86,9 +113,11 @@ export function GuestScreenClient({
     if (!trimmedName) {
       return {
         ok: false,
-        message: "Escribe tu nombre arriba antes de agregar una canción.",
+        message: t.guest.nameRequiredAlert,
       };
     }
+
+    const effectiveAvatarId = resolveAvatar(selectedAvatarId, trimmedName).id;
 
     setConfirmation(null);
     try {
@@ -100,6 +129,8 @@ export function GuestScreenClient({
           title: song.title,
           artist: song.artist,
           requestedBy: trimmedName,
+          avatarId: effectiveAvatarId,
+          language: locale,
         }),
       });
 
@@ -111,27 +142,30 @@ export function GuestScreenClient({
       if (!response.ok) {
         return {
           ok: false,
-          message: data.error || "No se pudo agregar la canción a la cola.",
+          message: data.error || t.guest.addErrorFallback,
         };
       }
 
       const pos = data.queuePosition ?? pendingItems.length + 1;
       setBurstKey((prev) => prev + 1);
-      setConfirmation(`🎉 ¡Agregada! Eres el #${pos} en la fila`);
+      setConfirmation(formatMessage(t.guest.addedConfirmation, { pos }));
       void refreshQueue();
       return { ok: true };
     } catch {
       return {
         ok: false,
-        message: "Error de conexión. Intenta de nuevo.",
+        message: t.guest.networkError,
       };
     }
   }
 
-  // Si la sesión terminó (al abrir o en vivo por Realtime), ocultar buscador
+  // Si la sesión terminó (al abrir, por Realtime o al cumplir 12h), ocultar buscador
   if (!isActive) {
     return (
       <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center px-6 py-12 text-center">
+        <div className="mb-5 flex w-full justify-end">
+          <LanguageToggle />
+        </div>
         <div className="surface-card animate-toast-in w-full rounded-2xl p-8">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stage/15 text-stage">
             <Sparkles className="h-7 w-7" aria-hidden="true" />
@@ -140,12 +174,9 @@ export function GuestScreenClient({
             {name}
           </p>
           <h1 className="mt-2 text-2xl font-bold text-ink">
-            Esta sesión terminó 🎤
+            {t.guest.endedTitle}
           </h1>
-          <p className="mt-2 text-sm text-ink-secondary">
-            ¡Gracias por cantar y aplaudir! El anfitrión cerró esta fiesta y ya
-            no se pueden agregar canciones.
-          </p>
+          <p className="mt-2 text-sm text-ink-secondary">{t.guest.endedBody}</p>
         </div>
       </main>
     );
@@ -157,22 +188,29 @@ export function GuestScreenClient({
 
       {/* Encabezado de la fiesta */}
       <header className="surface-card rounded-2xl p-5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-ok/15 px-2.5 py-1 text-xs font-semibold text-ok">
-            <Radio
-              className={`h-3 w-3 ${connected ? "animate-pulse" : ""}`}
-              aria-hidden="true"
-            />
-            {connected ? "En vivo" : "Conectando..."}
-          </span>
-          <span className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted">
-            <PartyPopper className="h-3.5 w-3.5 text-stage" aria-hidden="true" />
-            #{code}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-ok/15 px-2.5 py-1 text-xs font-semibold text-ok">
+              <Radio
+                className={`h-3 w-3 ${connected ? "animate-pulse" : ""}`}
+                aria-hidden="true"
+              />
+              {connected ? t.guest.live : t.guest.connecting}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted">
+              <PartyPopper
+                className="h-3.5 w-3.5 text-stage"
+                aria-hidden="true"
+              />
+              #{code}
+            </span>
+          </div>
+
+          <LanguageToggle />
         </div>
 
         <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-ink">
-          {name} 🎤
+          {name}
         </h1>
 
         {/* Campo obligatorio del nombre del invitado (localStorage) */}
@@ -182,7 +220,7 @@ export function GuestScreenClient({
             className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-secondary"
           >
             <User className="h-3.5 w-3.5 text-stage" aria-hidden="true" />
-            Tu nombre para la fila *
+            {t.guest.nameLabel}
           </label>
           <input
             id="guest-name-input"
@@ -190,7 +228,7 @@ export function GuestScreenClient({
             maxLength={30}
             value={guestName}
             onChange={(e) => handleNameChange(e.target.value)}
-            placeholder="Ej. Carlos, Ana..."
+            placeholder={t.guest.namePlaceholder}
             className={`mt-1.5 block w-full rounded-xl border bg-canvas px-4 py-3 text-base text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 ${
               trimmedName
                 ? "border-white/15 focus:border-stage focus:ring-stage/30"
@@ -199,24 +237,34 @@ export function GuestScreenClient({
           />
           {!trimmedName && (
             <p className="mt-1.5 text-xs text-stage">
-              ✨ Escribe tu nombre para poder pedir canciones.
+              {t.guest.nameRequiredHint}
             </p>
           )}
         </div>
+
+        {/* Selector de 20 avatares locales (auto-asigna si lo omiten) */}
+        <AvatarPicker
+          selectedId={selectedAvatarId}
+          fallbackName={trimmedName}
+          onSelect={handleAvatarSelect}
+        />
       </header>
 
       {/* Banner compacto "Ahora suena" */}
       {playingItem && (
         <section
-          aria-label="Ahora suena"
+          aria-label={t.guest.nowPlayingLabel}
           className="animate-queue-in mt-4 flex items-center gap-3 rounded-2xl border border-stage/25 bg-stage/10 px-4 py-3"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-stage/20 text-stage">
-            <Disc3 className="animate-spin-slow h-5 w-5" aria-hidden="true" />
-          </div>
+          <GuestAvatar
+            avatarId={playingItem.avatar_id}
+            name={playingItem.requested_by || t.guest.guestFallback}
+            size="md"
+            className="ring-stage/50"
+          />
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-stage">
-              <span>Ahora suena</span>
+              <span>{t.guest.nowPlayingLabel}</span>
               <SoundEqualizer active size="sm" />
             </p>
             <p className="truncate text-sm font-bold text-ink">
@@ -224,7 +272,7 @@ export function GuestScreenClient({
             </p>
             <p className="truncate text-xs text-ink-secondary">
               {playingItem.artist ? `${playingItem.artist} · ` : ""}
-              🎤 {playingItem.requested_by || "Invitado"}
+              {playingItem.requested_by || t.guest.guestFallback}
             </p>
           </div>
         </section>
@@ -253,7 +301,7 @@ export function GuestScreenClient({
           }`}
         >
           <Search className="h-4 w-4" aria-hidden="true" />
-          Pedir canción
+          {t.guest.tabRequestSong}
         </button>
 
         <button
@@ -266,14 +314,14 @@ export function GuestScreenClient({
           }`}
         >
           <ListMusic className="h-4 w-4" aria-hidden="true" />
-          Cola en vivo ({pendingItems.length})
+          {formatMessage(t.guest.tabLiveQueue, { count: pendingItems.length })}
         </button>
       </div>
 
       {/* Pestaña 1: Buscador del catálogo */}
       {activeTab === "search" && (
         <section
-          aria-label="Buscador de canciones"
+          aria-label={t.guest.searchSectionAria}
           className="surface-card mt-4 rounded-2xl p-4 sm:p-5"
         >
           <CatalogSearchWidget
@@ -281,11 +329,7 @@ export function GuestScreenClient({
             initialArtists={initialArtists}
             initialGenres={initialGenres}
             onAddSong={handleAddSong}
-            disabledReason={
-              trimmedName
-                ? null
-                : "Escribe tu nombre arriba para agregar canciones."
-            }
+            disabledReason={trimmedName ? null : t.guest.nameRequiredHint}
           />
         </section>
       )}
@@ -293,63 +337,72 @@ export function GuestScreenClient({
       {/* Pestaña 2: Cola actual en modo lectura (Realtime) */}
       {activeTab === "queue" && (
         <section
-          aria-label="Cola de reproducción"
+          aria-label={t.guest.queueSectionAria}
           className="surface-card mt-4 space-y-5 rounded-2xl p-5"
         >
           <div>
             <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-stage">
               <SoundEqualizer active={Boolean(playingItem)} size="sm" />
-              Ahora suena
+              {t.guest.nowPlayingLabel}
             </h2>
             {playingItem ? (
               <div
-                className={`animate-queue-in mt-2 rounded-xl border p-4 ${
+                className={`animate-queue-in mt-2 flex items-center gap-3 rounded-xl border p-4 ${
                   isOwnSong(playingItem.requested_by)
                     ? "border-stage/50 bg-stage/15"
                     : "border-white/10 bg-canvas/70"
                 }`}
               >
-                <p className="text-base font-bold text-ink">
-                  {playingItem.title}
-                </p>
-                {playingItem.artist && (
-                  <p className="mt-0.5 text-sm text-ink-secondary">
-                    {playingItem.artist}
+                <GuestAvatar
+                  avatarId={playingItem.avatar_id}
+                  name={playingItem.requested_by || t.guest.guestFallback}
+                  size="lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-base font-bold text-ink">
+                    {playingItem.title}
                   </p>
-                )}
-                <div className="mt-2 flex items-center gap-2 text-xs">
-                  <span className="font-semibold text-stage">
-                    🎤 {playingItem.requested_by || "Invitado"}
-                  </span>
-                  {isOwnSong(playingItem.requested_by) && (
-                    <span className="rounded bg-stage px-1.5 py-0.5 text-[10px] font-bold text-canvas">
-                      ⭐ ¡Te toca!
-                    </span>
+                  {playingItem.artist && (
+                    <p className="mt-0.5 text-sm text-ink-secondary">
+                      {playingItem.artist}
+                    </p>
                   )}
+                  <div className="mt-1.5 flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-stage">
+                      {playingItem.requested_by || t.guest.guestFallback}
+                    </span>
+                    {isOwnSong(playingItem.requested_by) && (
+                      <span className="rounded bg-stage px-1.5 py-0.5 text-[10px] font-bold text-canvas">
+                        {t.guest.yourTurnBadge}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (
               <p className="mt-2 rounded-xl bg-canvas/60 px-4 py-3 text-sm text-ink-muted">
-                Aún no suena ninguna canción.
+                {t.guest.noSongYet}
               </p>
             )}
           </div>
 
           <div>
             <h2 className="text-xs font-bold uppercase tracking-widest text-ink-muted">
-              En espera ({pendingItems.length})
+              {formatMessage(t.guest.waitingHeading, {
+                count: pendingItems.length,
+              })}
             </h2>
 
             {pendingItems.length === 0 ? (
               <p className="mt-2 rounded-xl border border-dashed border-white/10 bg-canvas/40 px-4 py-8 text-center text-sm text-ink-muted">
-                No hay canciones en espera 🎶 ¡Sé el primero en pedir una!
+                {t.guest.emptyQueue}
               </p>
             ) : (
               <ol className="mt-2.5 space-y-2">
                 {pendingItems.map((item, idx) => {
                   const mine = isOwnSong(item.requested_by);
-                  const medal =
-                    idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : null;
+                  const singerName = item.requested_by || t.guest.guestFallback;
+
                   return (
                     <li
                       key={item.id}
@@ -366,7 +419,7 @@ export function GuestScreenClient({
                             : "bg-elevated text-ink-secondary"
                         }`}
                       >
-                        {medal ?? idx + 1}
+                        {idx + 1}
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold leading-snug text-ink">
@@ -377,7 +430,12 @@ export function GuestScreenClient({
                             {item.artist}
                           </p>
                         )}
-                        <div className="mt-1 flex items-center gap-2 text-xs">
+                        <div className="mt-1.5 flex items-center gap-2 text-xs">
+                          <GuestAvatar
+                            avatarId={item.avatar_id}
+                            name={singerName}
+                            size="xs"
+                          />
                           <span
                             className={
                               mine
@@ -385,11 +443,11 @@ export function GuestScreenClient({
                                 : "text-ink-muted"
                             }
                           >
-                            🎤 {item.requested_by || "Invitado"}
+                            {singerName}
                           </span>
                           {mine && (
                             <span className="rounded bg-stage/20 px-1.5 py-0.5 text-[10px] font-semibold text-stage">
-                              ⭐ Tuya
+                              {t.guest.yoursBadge}
                             </span>
                           )}
                         </div>
@@ -403,5 +461,26 @@ export function GuestScreenClient({
         </section>
       )}
     </main>
+  );
+}
+
+export function GuestScreenClient(props: GuestScreenClientProps) {
+  return (
+    <I18nProvider
+      sessionDefaultLocale={props.initialLanguage}
+      sessionScopeCode={props.code}
+    >
+      <GuestScreenInner
+        sessionId={props.sessionId}
+        code={props.code}
+        name={props.name}
+        initialIsActive={props.initialIsActive}
+        expiresAt={props.expiresAt}
+        initialQueue={props.initialQueue}
+        initialSongs={props.initialSongs}
+        initialArtists={props.initialArtists}
+        initialGenres={props.initialGenres}
+      />
+    </I18nProvider>
   );
 }

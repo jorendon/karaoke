@@ -8,6 +8,8 @@ import {
   useState,
 } from "react";
 import { Loader2, Mic2, Volume2 } from "lucide-react";
+import { useI18n } from "@/lib/i18n/I18nProvider";
+import { GuestAvatar } from "@/components/GuestAvatar";
 
 declare global {
   interface Window {
@@ -59,9 +61,16 @@ export interface YouTubeKaraokePlayerHandle {
   requestFullscreen: () => void;
 }
 
+export interface NowSingingOverlayInfo {
+  singerName: string;
+  avatarId: string | null;
+  songTitle: string;
+}
+
 interface YouTubeKaraokePlayerProps {
   videoId: string | null;
   queueItemId: string | null;
+  nowSinging?: NowSingingOverlayInfo | null;
   onEnded: (queueItemId: string) => void;
   onError: (queueItemId: string, errorCode: number) => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
@@ -97,7 +106,6 @@ function loadYouTubeIframeApi(): Promise<void> {
       script.async = true;
       document.head.appendChild(script);
     } else {
-      // Si el script ya estaba en el DOM, sondear brevemente hasta que YT.Player exista
       const poll = setInterval(() => {
         if (window.YT?.Player) {
           clearInterval(poll);
@@ -114,9 +122,10 @@ export const YouTubeKaraokePlayer = forwardRef<
   YouTubeKaraokePlayerHandle,
   YouTubeKaraokePlayerProps
 >(function YouTubeKaraokePlayer(
-  { videoId, queueItemId, onEnded, onError, onPlayStateChange },
+  { videoId, queueItemId, nowSinging, onEnded, onError, onPlayStateChange },
   ref
 ) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerMountRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
@@ -168,7 +177,6 @@ export const YouTubeKaraokePlayer = forwardRef<
     []
   );
 
-  // Limpiar reproductor solo al desmontar el componente
   useEffect(() => {
     return () => {
       readyRef.current = false;
@@ -185,8 +193,6 @@ export const YouTubeKaraokePlayer = forwardRef<
     };
   }, []);
 
-  // Crea el reproductor al recibir el primer videoId (siempre en contenedor visible)
-  // y carga nuevos videos con loadVideoById cuando cambia la canción.
   useEffect(() => {
     let cancelled = false;
     let autoplayCheckTimer: ReturnType<typeof setTimeout> | null = null;
@@ -197,7 +203,6 @@ export const YouTubeKaraokePlayer = forwardRef<
         if (cancelled || !playerRef.current || !readyRef.current) return;
         try {
           const state = playerRef.current.getPlayerState();
-          // -1 (unstarted), 5 (cued) o 2 (paused) tras 2.5s indica bloqueo de autoplay
           if (state === -1 || state === 5 || state === 2) {
             setNeedsUserInteraction(true);
           }
@@ -224,7 +229,6 @@ export const YouTubeKaraokePlayer = forwardRef<
 
     const loadKey = `${queueItemId}:${videoId}`;
 
-    // Caso 1: El reproductor ya está listo -> cargar siguiente video
     if (playerRef.current && readyRef.current) {
       if (lastLoadedKeyRef.current !== loadKey) {
         lastLoadedKeyRef.current = loadKey;
@@ -241,12 +245,10 @@ export const YouTubeKaraokePlayer = forwardRef<
       };
     }
 
-    // Caso 2: Ya se está inicializando; onReady leerá latestPropsRef.current
     if (initializingRef.current) {
       return;
     }
 
-    // Caso 3: Primera inicialización con un videoId real en contenedor visible
     initializingRef.current = true;
     setIsLoadingPlayer(true);
 
@@ -373,12 +375,43 @@ export const YouTubeKaraokePlayer = forwardRef<
         }`}
       />
 
+      {/* Overlay "Now singing" (avatar + nombre + título de canción) mientras reproduce */}
+      {videoId && nowSinging && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none absolute left-3 top-3 z-10 max-w-[min(92%,460px)] sm:left-4 sm:top-4"
+        >
+          <div className="animate-queue-in flex items-center gap-3 rounded-2xl border border-stage/40 bg-black/70 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
+            <GuestAvatar
+              avatarId={nowSinging.avatarId}
+              name={nowSinging.singerName}
+              size="md"
+              className="ring-stage/60"
+            />
+            <div className="min-w-0">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-stage">
+                {t.host.nowSingingOverlayLabel}
+              </p>
+              <p className="truncate text-sm font-black leading-tight text-ink sm:text-base">
+                {nowSinging.singerName}
+              </p>
+              <p className="truncate text-xs font-medium text-ink-secondary">
+                {nowSinging.songTitle}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Indicador mientras carga la primera instancia del reproductor */}
       {videoId && isLoadingPlayer && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/70">
           <div className="flex items-center gap-2.5 rounded-xl bg-surface/90 px-4 py-2.5 text-sm font-medium text-ink">
-            <Loader2 className="h-4 w-4 animate-spin text-stage" aria-hidden="true" />
-            Cargando reproductor de YouTube...
+            <Loader2
+              className="h-4 w-4 animate-spin text-stage"
+              aria-hidden="true"
+            />
+            {t.player.loadingYoutube}
           </div>
         </div>
       )}
@@ -386,32 +419,16 @@ export const YouTubeKaraokePlayer = forwardRef<
       {/* Estado vacío superpuesto cuando no hay canción en reproducción */}
       {!videoId && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-surface to-canvas p-8 text-center">
-          <div className="relative flex items-center justify-center">
-            <span
-              aria-hidden="true"
-              className="animate-float-note -mr-2 select-none text-2xl sm:text-3xl"
-              style={{ animationDelay: "0ms" }}
-            >
-              🎵
-            </span>
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-stage/15 text-stage shadow-lg">
-              <Mic2 className="h-10 w-10" aria-hidden="true" />
-            </div>
-            <span
-              aria-hidden="true"
-              className="animate-float-note -ml-2 select-none text-2xl sm:text-3xl"
-              style={{ animationDelay: "1.1s" }}
-            >
-              🎶
-            </span>
+          <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-stage/15 text-stage shadow-lg">
+            <Mic2 className="h-10 w-10" aria-hidden="true" />
           </div>
           <p className="mt-5 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-            ¡Listos para cantar! 🎤✨
+            {t.player.readyTitle}
           </p>
           <p className="mt-2 max-w-md text-sm text-ink-secondary sm:text-base">
-            Escanea el código QR con tu celular o pulsa{" "}
-            <strong className="text-stage">+ Agregar</strong> para encender el
-            escenario.
+            {t.player.readyBefore}
+            <strong className="text-stage">{t.player.readyAction}</strong>
+            {t.player.readyAfter}
           </p>
         </div>
       )}
@@ -428,7 +445,7 @@ export const YouTubeKaraokePlayer = forwardRef<
             className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-stage px-5 py-2.5 text-sm font-bold text-canvas shadow-lg transition-transform hover:scale-105 hover:bg-stage-hover"
           >
             <Volume2 className="h-4 w-4" aria-hidden="true" />
-            Toca aquí para iniciar el audio
+            {t.player.tapForAudio}
           </button>
         </div>
       )}
