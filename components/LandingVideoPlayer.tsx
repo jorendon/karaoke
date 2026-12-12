@@ -6,12 +6,11 @@ import { useI18n } from "@/lib/i18n/I18nProvider";
 
 export type CaptionMode = "off" | "es" | "en";
 
-// Versión en query string para invalidar rangos antiguos en caché de iOS Safari/WKWebView
-const MEDIA_VERSION = "v2";
-const VIDEO_SRC = `/landing-video.mp4?v=${MEDIA_VERSION}`;
-const POSTER_SRC = `/landing-poster.jpg?v=${MEDIA_VERSION}`;
-const SUBS_ES_SRC = `/landing-subs-es.vtt?v=${MEDIA_VERSION}`;
-const SUBS_EN_SRC = `/landing-subs-en.vtt?v=${MEDIA_VERSION}`;
+// Nueva ruta limpia sin query string para invalidar cualquier caché de rangos en iOS
+const VIDEO_SRC = "/landing-video-720p.mp4";
+const POSTER_SRC = "/landing-poster.jpg";
+const SUBS_ES_SRC = "/landing-subs-es.vtt";
+const SUBS_EN_SRC = "/landing-subs-en.vtt";
 
 export function LandingVideoPlayer() {
   const { t } = useI18n();
@@ -64,6 +63,9 @@ export function LandingVideoPlayer() {
 
   return (
     <div className="rounded-2xl border border-white/12 bg-surface shadow-2xl">
+      <span id="landing-video-label" className="sr-only">
+        {t.landing.videoTitle}
+      </span>
       <div className="aspect-video w-full overflow-hidden rounded-t-2xl bg-black">
         <video
           ref={videoRef}
@@ -73,7 +75,7 @@ export function LandingVideoPlayer() {
           poster={POSTER_SRC}
           width={1280}
           height={720}
-          aria-label={t.landing.videoTitle}
+          aria-labelledby="landing-video-label"
           className="block h-full w-full bg-black object-contain"
         >
           <source src={VIDEO_SRC} type="video/mp4" />
