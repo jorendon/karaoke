@@ -3,8 +3,6 @@ import path from "node:path";
 import type { Metadata } from "next";
 import { LandingClient } from "./LandingClient";
 
-export const dynamic = "force-dynamic";
-
 export const metadata: Metadata = {
   title: "Karaoke en Casa · El karaoke de tu fiesta, sin descargar nada",
   description:

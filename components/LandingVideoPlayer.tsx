@@ -14,15 +14,44 @@ interface LandingVideoPlayerProps {
 }
 
 export function LandingVideoPlayer({
-  videoAvailable,
-  posterAvailable,
-  subsEsAvailable,
-  subsEnAvailable,
+  videoAvailable: initialVideoAvailable,
+  posterAvailable: initialPosterAvailable,
+  subsEsAvailable: initialSubsEsAvailable,
+  subsEnAvailable: initialSubsEnAvailable,
 }: LandingVideoPlayerProps) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [captionMode, setCaptionMode] = useState<CaptionMode>("off");
   const [videoFailed, setVideoFailed] = useState(false);
+  const [videoAvailable, setVideoAvailable] = useState(initialVideoAvailable);
+  const [posterAvailable, setPosterAvailable] = useState(initialPosterAvailable);
+  const [subsEsAvailable, setSubsEsAvailable] = useState(initialSubsEsAvailable);
+  const [subsEnAvailable, setSubsEnAvailable] = useState(initialSubsEnAvailable);
+
+  // Respaldo ligero con HEAD por si el entorno serverless no expuso public/ en disco
+  useEffect(() => {
+    let cancelled = false;
+    async function probe(url: string, setter: (ok: boolean) => void) {
+      try {
+        const res = await fetch(url, { method: "HEAD" });
+        if (!cancelled && res.ok) setter(true);
+      } catch {
+        // Mantener placeholder sin romper nada
+      }
+    }
+    if (!initialVideoAvailable) void probe("/landing-video.mp4", setVideoAvailable);
+    if (!initialPosterAvailable) void probe("/landing-poster.jpg", setPosterAvailable);
+    if (!initialSubsEsAvailable) void probe("/landing-subs-es.vtt", setSubsEsAvailable);
+    if (!initialSubsEnAvailable) void probe("/landing-subs-en.vtt", setSubsEnAvailable);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    initialVideoAvailable,
+    initialPosterAvailable,
+    initialSubsEsAvailable,
+    initialSubsEnAvailable,
+  ]);
 
   const showRealVideo = videoAvailable && !videoFailed;
 
