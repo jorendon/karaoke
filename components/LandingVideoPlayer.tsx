@@ -6,8 +6,9 @@ import { useI18n } from "@/lib/i18n/I18nProvider";
 
 export type CaptionMode = "off" | "es" | "en";
 
-// Nueva ruta limpia sin query string para invalidar cualquier caché de rangos en iOS
-const VIDEO_SRC = "/landing-video-720p.mp4";
+// HLS nativo (.m3u8 + .ts GET 200) primero para iOS/iPhone + MP4 Main@3.1 limpio para desktop/Android/fallback
+const VIDEO_HLS_SRC = "/landing-video/index.m3u8";
+const VIDEO_MP4_SRC = "/landing-video-ios.mp4";
 const POSTER_SRC = "/landing-poster.jpg";
 const SUBS_ES_SRC = "/landing-subs-es.vtt";
 const SUBS_EN_SRC = "/landing-subs-en.vtt";
@@ -78,7 +79,8 @@ export function LandingVideoPlayer() {
           aria-labelledby="landing-video-label"
           className="block h-full w-full bg-black object-contain"
         >
-          <source src={VIDEO_SRC} type="video/mp4" />
+          <source src={VIDEO_HLS_SRC} type="application/vnd.apple.mpegurl" />
+          <source src={VIDEO_MP4_SRC} type="video/mp4" />
           <track
             kind="captions"
             src={SUBS_ES_SRC}

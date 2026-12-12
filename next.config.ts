@@ -20,8 +20,36 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Playlist HLS nativo para iOS Safari / Chrome iOS (sin depender de Range 206)
+        source: "/landing-video/index.m3u8",
+        headers: [
+          {
+            key: "Content-Type",
+            value: "application/vnd.apple.mpegurl",
+          },
+          {
+            key: "Cache-Control",
+            value: "public, max-age=3600, stale-while-revalidate=86400",
+          },
+        ],
+      },
+      {
+        // Segmentos MPEG-TS del HLS (peticiones GET 200 limpias e inmutables)
+        source: "/landing-video/:segment(.*\\.ts)",
+        headers: [
+          {
+            key: "Content-Type",
+            value: "video/mp2t",
+          },
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
         // Solo Cache-Control: Vercel ya envía Content-Type y un único Accept-Ranges: bytes
-        source: "/landing-video-720p.mp4",
+        source: "/landing-video-ios.mp4",
         headers: [
           {
             key: "Cache-Control",

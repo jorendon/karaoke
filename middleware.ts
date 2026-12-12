@@ -56,8 +56,12 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const method = request.method;
 
-  // Nunca interceptar archivos estáticos de media/subtítulos (incluyendo peticiones Range de iOS)
-  if (/\.(?:mp4|webm|mov|vtt|jpg|jpeg|png|svg|gif|webp|ico)$/i.test(pathname)) {
+  // Nunca interceptar archivos estáticos de media/subtítulos/HLS (incluyendo peticiones Range de iOS)
+  if (
+    /\.(?:mp4|webm|mov|vtt|m3u8|ts|jpg|jpeg|png|svg|gif|webp|ico)$/i.test(
+      pathname
+    )
+  ) {
     return NextResponse.next();
   }
 
@@ -109,6 +113,6 @@ export const config = {
      * Protege todas las rutas excepto archivos estáticos internos de Next.js
      * y recursos públicos (imágenes, video, subtítulos VTT, manifest).
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|mp4|webm|mov|vtt)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|mp4|webm|mov|vtt|m3u8|ts)$).*)",
   ],
 };
