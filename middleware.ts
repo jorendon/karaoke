@@ -56,6 +56,11 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const method = request.method;
 
+  // Nunca interceptar archivos estáticos de media/subtítulos (incluyendo peticiones Range de iOS)
+  if (/\.(?:mp4|webm|mov|vtt|jpg|jpeg|png|svg|gif|webp|ico)$/i.test(pathname)) {
+    return NextResponse.next();
+  }
+
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = token ? await verifySessionToken(token) : null;
 

@@ -6,10 +6,25 @@ import { useI18n } from "@/lib/i18n/I18nProvider";
 
 export type CaptionMode = "off" | "es" | "en";
 
+// Versión en query string para invalidar rangos antiguos en caché de iOS Safari/WKWebView
+const MEDIA_VERSION = "v2";
+const VIDEO_SRC = `/landing-video.mp4?v=${MEDIA_VERSION}`;
+const POSTER_SRC = `/landing-poster.jpg?v=${MEDIA_VERSION}`;
+const SUBS_ES_SRC = `/landing-subs-es.vtt?v=${MEDIA_VERSION}`;
+const SUBS_EN_SRC = `/landing-subs-en.vtt?v=${MEDIA_VERSION}`;
+
 export function LandingVideoPlayer() {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [captionMode, setCaptionMode] = useState<CaptionMode>("off");
+
+  // Asegurar compatibilidad inline en WebViews de iOS sin tocar src ni interrumpir el gesto de play
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("webkit-playsinline", "true");
+  }, []);
 
   // Sincronizar modo de subtítulos <track kind="captions"> (apagado por defecto)
   useEffect(() => {
@@ -21,24 +36,22 @@ export function LandingVideoPlayer() {
       if (!tracks) return;
       for (let i = 0; i < tracks.length; i++) {
         const track = tracks[i];
-        if (captionMode === "off") {
-          track.mode = "disabled";
-        } else if (track.language === captionMode) {
-          track.mode = "showing";
-        } else {
-          track.mode = "disabled";
+        const targetMode: TextTrackMode =
+          captionMode !== "off" && track.language === captionMode
+            ? "showing"
+            : "disabled";
+        if (track.mode !== targetMode) {
+          track.mode = targetMode;
         }
       }
     };
 
     applyTrackModes();
     video.addEventListener("loadedmetadata", applyTrackModes);
-    video.addEventListener("play", applyTrackModes);
     video.textTracks?.addEventListener?.("addtrack", applyTrackModes);
 
     return () => {
       video.removeEventListener("loadedmetadata", applyTrackModes);
-      video.removeEventListener("play", applyTrackModes);
       video.textTracks?.removeEventListener?.("addtrack", applyTrackModes);
     };
   }, [captionMode]);
@@ -50,27 +63,29 @@ export function LandingVideoPlayer() {
   ];
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/12 bg-surface shadow-2xl">
-      <div className="relative aspect-video w-full bg-black">
+    <div className="rounded-2xl border border-white/12 bg-surface shadow-2xl">
+      <div className="aspect-video w-full overflow-hidden rounded-t-2xl bg-black">
         <video
           ref={videoRef}
           controls
           playsInline
           preload="metadata"
-          poster="/landing-poster.jpg"
+          poster={POSTER_SRC}
+          width={1280}
+          height={720}
           aria-label={t.landing.videoTitle}
-          className="h-full w-full bg-black object-contain"
+          className="block h-full w-full bg-black object-contain"
         >
-          <source src="/landing-video.mp4" type="video/mp4" />
+          <source src={VIDEO_SRC} type="video/mp4" />
           <track
             kind="captions"
-            src="/landing-subs-es.vtt"
+            src={SUBS_ES_SRC}
             srcLang="es"
             label="Español"
           />
           <track
             kind="captions"
-            src="/landing-subs-en.vtt"
+            src={SUBS_EN_SRC}
             srcLang="en"
             label="English"
           />
@@ -78,7 +93,7 @@ export function LandingVideoPlayer() {
       </div>
 
       {/* Barra inferior con nota de audio y selector visible de subtítulos CC (Off / ES / EN) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-canvas/85 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-white/10 bg-canvas/85 px-4 py-3">
         <div className="flex items-center gap-2 text-xs text-ink-secondary">
           <Volume2 className="h-4 w-4 shrink-0 text-stage" aria-hidden="true" />
           <span>{t.landing.videoAudioNote}</span>
