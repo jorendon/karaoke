@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { generateSessionQrDataUrl } from "@/lib/sessions";
+import { stripPackedSessionMeta } from "@/lib/sessionMetaCodec";
 import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 
 export const dynamic = "force-dynamic";
@@ -50,10 +51,13 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
 
-  const auth = await authorizeSessionHost({
-    code: session.code,
-    owner_id: session.owner_id,
-  });
+  const auth = await authorizeSessionHost(
+    {
+      code: session.code,
+      owner_id: session.owner_id,
+    },
+    request
+  );
   if (!auth.authorized) {
     return NextResponse.json(
       { error: DICTIONARY[locale].apiErrors.unauthorizedHost },
@@ -68,7 +72,7 @@ export async function GET(request: Request, context: RouteContext) {
   return NextResponse.json(
     {
       code: session.code,
-      name: session.name,
+      name: stripPackedSessionMeta(session.name),
       publicUrl,
       qrDataUrl,
       generatedAt: new Date().toISOString(),

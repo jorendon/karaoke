@@ -43,6 +43,10 @@ export interface Session {
   is_active: boolean;
   language: AppLocale;
   created_ip_hash?: string | null;
+  geo_country?: string | null;
+  geo_region?: string | null;
+  geo_city?: string | null;
+  device_label?: string | null;
   created_at: string;
   closed_at: string | null;
 }

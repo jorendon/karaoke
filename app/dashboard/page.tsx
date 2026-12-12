@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Users } from "lucide-react";
-import { getCurrentUser } from "@/lib/auth/session";
+import { getCurrentUser, isAdminRole } from "@/lib/auth/session";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { buildSessionPublicUrl } from "@/lib/sessions";
 import {
@@ -40,7 +38,7 @@ export default async function DashboardPage() {
     runLazyExpiredSessionCleanup(supabase),
   ]);
 
-  const isAdmin = user.role === "admin";
+  const isAdmin = isAdminRole(user.role);
 
   let sessionsQuery = supabase
     .from("sessions")
@@ -111,6 +109,10 @@ export default async function DashboardPage() {
     return {
       ...session,
       owner_id: isPublic ? null : session.owner_id,
+      geo_country: isAdmin ? session.geo_country ?? null : null,
+      geo_region: isAdmin ? session.geo_region ?? null : null,
+      geo_city: isAdmin ? session.geo_city ?? null : null,
+      device_label: isAdmin ? session.device_label ?? null : null,
       is_active: isSessionEffectivelyActive(session),
       publicUrl: buildSessionPublicUrl(session.code, session.language),
       activeQueueCount: queueCounts.get(session.id) ?? 0,
@@ -127,33 +129,11 @@ export default async function DashboardPage() {
       <AppHeader user={user} />
 
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-              Hola, {user.display_name || user.username}
-            </h1>
-            <p className="mt-1 text-sm text-ink-secondary">
-              {isAdmin
-                ? "Vista de administrador: ves todas las sesiones activas (públicas y propias) y puedes cerrar cualquiera."
-                : "Administra tus fiestas de karaoke, playlists guardadas y comparte el QR con tus invitados."}
-            </p>
-          </div>
-
-          {isAdmin && (
-            <Link
-              href="/admin/users"
-              className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:border-white/20 hover:bg-elevated"
-            >
-              <Users className="h-4 w-4 text-stage" aria-hidden="true" />
-              Administrar usuarios
-            </Link>
-          )}
-        </div>
-
         <DashboardClient
           initialSessions={initialSessions}
           initialPlaylists={initialPlaylists}
           isAdmin={isAdmin}
+          userDisplayName={user.display_name || user.username}
         />
       </main>
     </div>

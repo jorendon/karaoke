@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, requireCurrentUser } from "@/lib/auth/session";
+import {
+  getCurrentUser,
+  isAdminRole,
+  requireCurrentUser,
+} from "@/lib/auth/session";
 import { attachHostSessionCodeCookie } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -24,6 +28,8 @@ import {
   normalizeSessionRow,
   rememberSessionLanguage,
 } from "@/lib/dbCompat";
+import { extractSessionGeoAndDevice } from "@/lib/sessionGeo";
+import { packSessionNameWithMeta } from "@/lib/sessionMetaCodec";
 import {
   DICTIONARY,
   normalizeLocale,
@@ -34,18 +40,19 @@ import type { Session } from "@/lib/database.types";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const auth = await requireCurrentUser();
+  const auth = await requireCurrentUser(request);
   if (auth.response) return auth.response;
 
   const supabase = getSupabaseServerClient();
-  const [caps] = await Promise.all([
+  const [caps, publicSystemOwnerId] = await Promise.all([
     getSchemaCapabilities(supabase),
+    getPublicSystemOwnerId(supabase),
     runLazyExpiredSessionCleanup(supabase),
   ]);
 
+  const isAdmin = isAdminRole(auth.user.role);
   const url = new URL(request.url);
-  const includeAll =
-    auth.user.role === "admin" && url.searchParams.get("scope") !== "mine";
+  const includeAll = isAdmin && url.searchParams.get("scope") !== "mine";
 
   let query = supabase
     .from("sessions")
@@ -89,13 +96,23 @@ export async function GET(request: Request) {
     }
   }
 
-  const enriched = sessions.map((session) => ({
-    ...session,
-    is_active: isSessionEffectivelyActive(session),
-    expiresAt: getSessionExpiresAtIso(session.created_at),
-    publicUrl: buildSessionPublicUrl(session.code, session.language),
-    activeQueueCount: queueCounts.get(session.id) ?? 0,
-  }));
+  const enriched = sessions.map((session) => {
+    const isPublic =
+      !session.owner_id ||
+      Boolean(publicSystemOwnerId && session.owner_id === publicSystemOwnerId);
+    return {
+      ...session,
+      owner_id: isPublic ? null : session.owner_id,
+      geo_country: isAdmin ? session.geo_country ?? null : undefined,
+      geo_region: isAdmin ? session.geo_region ?? null : undefined,
+      geo_city: isAdmin ? session.geo_city ?? null : undefined,
+      device_label: isAdmin ? session.device_label ?? null : undefined,
+      is_active: isSessionEffectivelyActive(session),
+      expiresAt: getSessionExpiresAtIso(session.created_at),
+      publicUrl: buildSessionPublicUrl(session.code, session.language),
+      activeQueueCount: queueCounts.get(session.id) ?? 0,
+    };
+  });
 
   return NextResponse.json({ sessions: enriched });
 }
@@ -120,7 +137,8 @@ export async function POST(request: Request) {
       typeof body.language === "string" ? body.language : locale
     ) ?? "es";
 
-  const currentUser = await getCurrentUser();
+  const currentUser = await getCurrentUser(request);
+  const isAdmin = isAdminRole(currentUser?.role);
   const supabase = getSupabaseServerClient();
 
   const [caps] = await Promise.all([
@@ -130,9 +148,10 @@ export async function POST(request: Request) {
 
   const clientIp = extractClientIp(request);
   const ipHash = hashClientIp(clientIp);
+  const geoAndDevice = extractSessionGeoAndDevice(request);
 
   // Límite de abuso: máximo 5 sesiones por IP por hora (admins exentos)
-  if (currentUser?.role !== "admin") {
+  if (!isAdmin) {
     if (caps.hasSessionV2Columns) {
       const oneHourAgoIso = new Date(
         Date.now() - SESSION_RATE_WINDOW_MS
@@ -188,6 +207,9 @@ export async function POST(request: Request) {
   }
 
   const name = rawName || DICTIONARY[language].host.defaultSessionName;
+  const storedName = caps.hasSessionV3GeoColumns
+    ? name
+    : packSessionNameWithMeta(name, geoAndDevice);
 
   // Si la BD aún tiene owner_id NOT NULL (esquema v1), usar el dueño técnico inactivo
   let resolvedOwnerId: string | null = currentUser?.id ?? null;
@@ -214,21 +236,24 @@ export async function POST(request: Request) {
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = generateSessionCode();
-    const insertPayload: Record<string, unknown> = caps.hasSessionV2Columns
-      ? {
-          code,
-          name,
-          owner_id: resolvedOwnerId,
-          is_active: true,
-          language,
-          created_ip_hash: ipHash,
-        }
-      : {
-          code,
-          name,
-          owner_id: resolvedOwnerId,
-          is_active: true,
-        };
+    const insertPayload: Record<string, unknown> = {
+      code,
+      name: storedName,
+      owner_id: resolvedOwnerId,
+      is_active: true,
+    };
+
+    if (caps.hasSessionV2Columns) {
+      insertPayload.language = language;
+      insertPayload.created_ip_hash = ipHash;
+    }
+
+    if (caps.hasSessionV3GeoColumns) {
+      insertPayload.geo_country = geoAndDevice.geo_country;
+      insertPayload.geo_region = geoAndDevice.geo_region;
+      insertPayload.geo_city = geoAndDevice.geo_city;
+      insertPayload.device_label = geoAndDevice.device_label;
+    }
 
     const { data, error } = await supabase
       .from("sessions")
@@ -287,15 +312,21 @@ export async function POST(request: Request) {
   );
   const hostUrl = `/host/${created.code}`;
 
+  const responseSession = {
+    ...created,
+    language,
+    geo_country: isAdmin ? created.geo_country ?? null : undefined,
+    geo_region: isAdmin ? created.geo_region ?? null : undefined,
+    geo_city: isAdmin ? created.geo_city ?? null : undefined,
+    device_label: isAdmin ? created.device_label ?? null : undefined,
+    expiresAt: getSessionExpiresAtIso(created.created_at),
+    publicUrl,
+    activeQueueCount: 0,
+  };
+
   const response = NextResponse.json(
     {
-      session: {
-        ...created,
-        language,
-        expiresAt: getSessionExpiresAtIso(created.created_at),
-        publicUrl,
-        activeQueueCount: 0,
-      },
+      session: responseSession,
       hostUrl,
       publicUrl,
       qrDataUrl,

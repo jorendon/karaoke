@@ -51,6 +51,10 @@ create table if not exists public.sessions (
   is_active       boolean not null default true,
   language        text not null default 'es' check (language in ('es', 'en')),
   created_ip_hash text,
+  geo_country     text,
+  geo_region      text,
+  geo_city        text,
+  device_label    text,
   created_at      timestamptz not null default now(),
   closed_at       timestamptz
 );

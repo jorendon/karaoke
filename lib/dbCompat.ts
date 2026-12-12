@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppLocale, Session } from "@/lib/database.types";
+import { unpackSessionMeta } from "@/lib/sessionMetaCodec";
 
 export const PUBLIC_SYSTEM_USERNAME = "__public_sessions__";
 // Hash bcrypt válido para una contraseña imposible; además is_active = false bloquea cualquier login
@@ -10,6 +11,7 @@ const DISABLED_BCRYPT_HASH =
 
 export interface SchemaCapabilities {
   hasSessionV2Columns: boolean;
+  hasSessionV3GeoColumns: boolean;
   hasQueueAvatarColumn: boolean;
 }
 
@@ -23,9 +25,8 @@ let cachedPublicOwnerId: string | null = null;
 const sessionLanguageFallback = new Map<string, AppLocale>();
 
 /**
- * Detecta si la migración 002 (sessions.language, sessions.created_ip_hash,
- * sessions.owner_id nullable, queue_items.avatar_id) ya fue aplicada en Supabase.
- * Se cachea 60s para auto-actualizarse sin redeploy cuando se aplique la migración.
+ * Detecta qué migraciones (002 y 003) ya fueron aplicadas en Supabase.
+ * Se cachea 60s para auto-actualizarse sin redeploy cuando se apliquen.
  */
 export async function getSchemaCapabilities(
   supabase: SupabaseClient
@@ -35,16 +36,23 @@ export async function getSchemaCapabilities(
     return cachedCapabilities.value;
   }
 
-  const [sessionsCheck, queueCheck] = await Promise.all([
+  const [sessionsV2Check, sessionsV3Check, queueCheck] = await Promise.all([
     supabase
       .from("sessions")
       .select("id, language, created_ip_hash", { head: true })
+      .limit(1),
+    supabase
+      .from("sessions")
+      .select("id, geo_country, geo_region, geo_city, device_label", {
+        head: true,
+      })
       .limit(1),
     supabase.from("queue_items").select("id, avatar_id", { head: true }).limit(1),
   ]);
 
   const value: SchemaCapabilities = {
-    hasSessionV2Columns: !sessionsCheck.error,
+    hasSessionV2Columns: !sessionsV2Check.error,
+    hasSessionV3GeoColumns: !sessionsV3Check.error,
     hasQueueAvatarColumn: !queueCheck.error,
   };
 
@@ -57,9 +65,15 @@ export async function getSchemaCapabilities(
 }
 
 export function getSessionSelectFields(caps: SchemaCapabilities): string {
-  return caps.hasSessionV2Columns
-    ? "id, code, name, owner_id, is_active, language, created_at, closed_at"
-    : "id, code, name, owner_id, is_active, created_at, closed_at";
+  const fields = ["id", "code", "name", "owner_id", "is_active"];
+  if (caps.hasSessionV2Columns) {
+    fields.push("language");
+  }
+  if (caps.hasSessionV3GeoColumns) {
+    fields.push("geo_country", "geo_region", "geo_city", "device_label");
+  }
+  fields.push("created_at", "closed_at");
+  return fields.join(", ");
 }
 
 export function getQueueSelectFields(caps: SchemaCapabilities): string {
@@ -84,9 +98,21 @@ export function normalizeSessionRow(
       ? row.language
       : getRememberedSessionLanguage(row.code) ?? "es";
 
+  const meta = unpackSessionMeta(row.name, {
+    geo_country: row.geo_country,
+    geo_region: row.geo_region,
+    geo_city: row.geo_city,
+    device_label: row.device_label,
+  });
+
   return {
     ...row,
+    name: meta.name,
     language: rawLang,
+    geo_country: meta.geo_country,
+    geo_region: meta.geo_region,
+    geo_city: meta.geo_city,
+    device_label: meta.device_label,
   };
 }
 

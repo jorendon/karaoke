@@ -206,6 +206,56 @@ export interface TranslationDictionary {
     networkError: string;
     guestFallback: string;
   };
+  dashboard: {
+    greeting: string;
+    adminSubtitle: string;
+    hostSubtitle: string;
+    manageUsersButton: string;
+    newSessionTitle: string;
+    newSessionSubtitle: string;
+    sessionNameLabel: string;
+    sessionNamePlaceholder: string;
+    createButton: string;
+    creatingButton: string;
+    nameRequiredError: string;
+    createErrorFallback: string;
+    createConnectionError: string;
+    createdSuccess: string;
+    qrErrorFallback: string;
+    qrConnectionError: string;
+    closeErrorFallback: string;
+    closeConnectionError: string;
+    closedSuccess: string;
+    copyError: string;
+    activeHeading: string;
+    noActiveTitle: string;
+    noActiveBefore: string;
+    noActiveAfter: string;
+    activeBadge: string;
+    publicBadge: string;
+    createdOn: string;
+    songInQueueSingular: string;
+    songInQueuePlural: string;
+    unknownLocation: string;
+    unknownDevice: string;
+    copied: string;
+    copy: string;
+    tvScreen: string;
+    remoteControl: string;
+    remoteControlTitle: string;
+    qrButton: string;
+    closeButton: string;
+    confirmClosePrompt: string;
+    confirmCloseButton: string;
+    cancelButton: string;
+    closingButton: string;
+    closedHeading: string;
+    codePrefix: string;
+    closedOn: string;
+    closedBadge: string;
+    closeModalAria: string;
+    goToHostScreen: string;
+  };
   apiErrors: {
     rateLimitSessions: string;
     sessionExpired: string;
@@ -433,6 +483,59 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
       addErrorFallback: "No se pudo agregar la canción a la cola.",
       networkError: "Error de conexión. Intenta de nuevo.",
       guestFallback: "Invitado",
+    },
+    dashboard: {
+      greeting: "Hola, {name}",
+      adminSubtitle:
+        "Vista de administrador: ves todas las sesiones activas (públicas y propias), su ubicación aproximada y puedes cerrar cualquiera.",
+      hostSubtitle:
+        "Administra tus fiestas de karaoke, playlists guardadas y comparte el QR con tus invitados.",
+      manageUsersButton: "Administrar usuarios",
+      newSessionTitle: "Nueva sesión de karaoke",
+      newSessionSubtitle:
+        "Crea una fiesta y obtén al instante el código QR y el enlace público para tus invitados.",
+      sessionNameLabel: "Nombre de la sesión",
+      sessionNamePlaceholder: "Ej. Cumpleaños de mamá, Noche de karaoke...",
+      createButton: "Nueva sesión",
+      creatingButton: "Creando...",
+      nameRequiredError: "Escribe un nombre para tu fiesta o sesión.",
+      createErrorFallback: "No se pudo crear la sesión.",
+      createConnectionError: "Error de conexión al crear la sesión.",
+      createdSuccess: 'Sesión "{name}" creada con código {code}.',
+      qrErrorFallback: "No se pudo generar el código QR.",
+      qrConnectionError: "Error de conexión al generar el código QR.",
+      closeErrorFallback: "No se pudo cerrar la sesión.",
+      closeConnectionError: "Error de conexión al cerrar la sesión.",
+      closedSuccess: 'La sesión "{name}" fue cerrada.',
+      copyError: "No se pudo copiar el enlace al portapapeles.",
+      activeHeading: "Sesiones activas ({count})",
+      noActiveTitle: "No hay ninguna fiesta activa en este momento",
+      noActiveBefore: "Escribe un nombre arriba y pulsa",
+      noActiveAfter: "para generar tu código QR.",
+      activeBadge: "Activa",
+      publicBadge: "Pública",
+      createdOn: "Creada el {date}",
+      songInQueueSingular: "canción en cola",
+      songInQueuePlural: "canciones en cola",
+      unknownLocation: "Ubicación desconocida",
+      unknownDevice: "Dispositivo desconocido",
+      copied: "Copiado",
+      copy: "Copiar",
+      tvScreen: "Pantalla TV",
+      remoteControl: "Control",
+      remoteControlTitle: "Controlar la TV desde tu celular",
+      qrButton: "QR",
+      closeButton: "Cerrar",
+      confirmClosePrompt: "¿Cerrar sesión?",
+      confirmCloseButton: "Confirmar",
+      cancelButton: "Cancelar",
+      closingButton: "Cerrando...",
+      closedHeading: "Sesiones finalizadas ({count})",
+      codePrefix: "Código",
+      closedOn: "Cerrada el {date}",
+      closedBadge: "Cerrada",
+      closeModalAria: "Cerrar ventana",
+      goToHostScreen: "Ir a la pantalla del anfitrión",
     },
     apiErrors: {
       rateLimitSessions:
@@ -662,6 +765,59 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
       addErrorFallback: "Could not add the song to the queue.",
       networkError: "Connection error. Please try again.",
       guestFallback: "Guest",
+    },
+    dashboard: {
+      greeting: "Hi, {name}",
+      adminSubtitle:
+        "Admin view: see all active sessions (public and owned), approximate location and device, and close any session.",
+      hostSubtitle:
+        "Manage your karaoke parties, saved playlists, and share the QR code with your guests.",
+      manageUsersButton: "Manage users",
+      newSessionTitle: "New karaoke session",
+      newSessionSubtitle:
+        "Start a party and instantly get the QR code and public link for your guests.",
+      sessionNameLabel: "Session name",
+      sessionNamePlaceholder: "e.g. Mom's birthday, Friday karaoke night...",
+      createButton: "New session",
+      creatingButton: "Creating...",
+      nameRequiredError: "Enter a name for your party or session.",
+      createErrorFallback: "Could not create session.",
+      createConnectionError: "Connection error while creating the session.",
+      createdSuccess: 'Session "{name}" created with code {code}.',
+      qrErrorFallback: "Could not generate QR code.",
+      qrConnectionError: "Connection error while generating QR code.",
+      closeErrorFallback: "Could not close session.",
+      closeConnectionError: "Connection error while closing the session.",
+      closedSuccess: 'Session "{name}" was closed.',
+      copyError: "Could not copy link to clipboard.",
+      activeHeading: "Active sessions ({count})",
+      noActiveTitle: "No active parties right now",
+      noActiveBefore: "Enter a name above and click",
+      noActiveAfter: "to generate your QR code.",
+      activeBadge: "Active",
+      publicBadge: "Public",
+      createdOn: "Created {date}",
+      songInQueueSingular: "song in queue",
+      songInQueuePlural: "songs in queue",
+      unknownLocation: "Unknown location",
+      unknownDevice: "Unknown device",
+      copied: "Copied",
+      copy: "Copy",
+      tvScreen: "TV Screen",
+      remoteControl: "Remote",
+      remoteControlTitle: "Control the TV from your phone",
+      qrButton: "QR",
+      closeButton: "Close",
+      confirmClosePrompt: "Close session?",
+      confirmCloseButton: "Confirm",
+      cancelButton: "Cancel",
+      closingButton: "Closing...",
+      closedHeading: "Ended sessions ({count})",
+      codePrefix: "Code",
+      closedOn: "Closed {date}",
+      closedBadge: "Closed",
+      closeModalAria: "Close dialog",
+      goToHostScreen: "Go to host screen",
     },
     apiErrors: {
       rateLimitSessions:
