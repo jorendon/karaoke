@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { getQueueSelectFields, getSchemaCapabilities } from "@/lib/dbCompat";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
 import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 import type { QueueItem } from "@/lib/database.types";
 
@@ -18,13 +20,6 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-/**
- * Controles del anfitrión sobre un item de la cola:
- * - up / down: intercambia `position` con el vecino 'pending'
- * - remove: elimina la fila
- * - skip: marca como 'skipped'
- * - play-now: marca el 'playing' actual como 'played' y pone este item en 'playing'
- */
 export async function PATCH(request: Request, context: RouteContext) {
   const locale = resolveRequestLocale(request);
   const { id } = await context.params;
@@ -63,12 +58,12 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+  const queueSelect = getQueueSelectFields(caps);
 
   const { data: itemData, error: itemError } = await supabase
     .from("queue_items")
-    .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-    )
+    .select(queueSelect)
     .eq("id", id)
     .maybeSingle();
 
@@ -84,8 +79,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  const item = itemData as QueueItem | null;
-  if (!item) {
+  if (!itemData) {
     return NextResponse.json(
       {
         error:
@@ -97,7 +91,12 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  // Verificar anfitrión dueño, cookie de anfitrión público o admin
+  const item = normalizeQueueItem(
+    itemData as unknown as Omit<QueueItem, "avatar_id"> & {
+      avatar_id?: string | null;
+    }
+  );
+
   const { data: session } = await supabase
     .from("sessions")
     .select("id, code, owner_id")
@@ -143,12 +142,10 @@ export async function PATCH(request: Request, context: RouteContext) {
       .from("queue_items")
       .update({ status: "skipped" })
       .eq("id", id)
-      .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-      )
+      .select(queueSelect)
       .single();
 
-    if (error) {
+    if (error || !updated) {
       return NextResponse.json(
         {
           error:
@@ -159,7 +156,13 @@ export async function PATCH(request: Request, context: RouteContext) {
         { status: 500 }
       );
     }
-    return NextResponse.json({ item: updated });
+    return NextResponse.json({
+      item: normalizeQueueItem(
+        updated as unknown as Omit<QueueItem, "avatar_id"> & {
+          avatar_id?: string | null;
+        }
+      ),
+    });
   }
 
   if (action === "play-now") {
@@ -174,12 +177,10 @@ export async function PATCH(request: Request, context: RouteContext) {
       .from("queue_items")
       .update({ status: "playing" })
       .eq("id", id)
-      .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-      )
+      .select(queueSelect)
       .single();
 
-    if (error) {
+    if (error || !updated) {
       return NextResponse.json(
         {
           error:
@@ -190,10 +191,15 @@ export async function PATCH(request: Request, context: RouteContext) {
         { status: 500 }
       );
     }
-    return NextResponse.json({ item: updated });
+    return NextResponse.json({
+      item: normalizeQueueItem(
+        updated as unknown as Omit<QueueItem, "avatar_id"> & {
+          avatar_id?: string | null;
+        }
+      ),
+    });
   }
 
-  // Acciones 'up' y 'down': reordenar entre los items 'pending' de la sesión
   if (item.status !== "pending") {
     return NextResponse.json(
       {

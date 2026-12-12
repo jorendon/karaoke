@@ -13,13 +13,18 @@ import {
   syncSessionExpiry,
 } from "@/lib/sessionLifecycle";
 import {
-  getDefaultAvatarForName,
-  isValidAvatarId,
-} from "@/lib/avatars";
+  getQueueSelectFields,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
 import {
-  DICTIONARY,
-  resolveRequestLocale,
-} from "@/lib/i18n/dictionary";
+  normalizeQueueItem,
+  packRequesterWithAvatar,
+  stripPackedAvatar,
+} from "@/lib/requesterCodec";
+import { getDefaultAvatarForName, isValidAvatarId } from "@/lib/avatars";
+import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 import type { QueueItem, Session } from "@/lib/database.types";
 
 export const dynamic = "force-dynamic";
@@ -43,13 +48,16 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+
   const { data: sessionData, error: sessionError } = await supabase
     .from("sessions")
-    .select("id, code, name, is_active, language, created_at, closed_at")
+    .select(getSessionSelectFields(caps))
     .eq("code", cleanCode)
     .maybeSingle();
 
   if (sessionError) {
+    console.error("[GET /api/sessions/[code]/queue] Session query error:", sessionError);
     return NextResponse.json(
       {
         error:
@@ -68,23 +76,23 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
 
-  const typedSession = sessionData as Pick<
-    Session,
-    "id" | "code" | "name" | "is_active" | "language" | "created_at" | "closed_at"
-  >;
+  const typedSession = normalizeSessionRow(
+    sessionData as unknown as Omit<Session, "language"> & {
+      language?: string | null;
+    }
+  );
   const expired = await syncSessionExpiry(supabase, typedSession);
   const effectiveIsActive = typedSession.is_active && !expired;
 
   const { data: items, error: itemsError } = await supabase
     .from("queue_items")
-    .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-    )
+    .select(getQueueSelectFields(caps))
     .eq("session_id", typedSession.id)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
 
   if (itemsError) {
+    console.error("[GET /api/sessions/[code]/queue] Queue query error:", itemsError);
     return NextResponse.json(
       {
         error:
@@ -96,6 +104,12 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
 
+  const normalizedItems = (
+    (items ?? []) as unknown as Array<
+      Omit<QueueItem, "avatar_id"> & { avatar_id?: string | null }
+    >
+  ).map((row) => normalizeQueueItem(row));
+
   return NextResponse.json({
     session: {
       ...typedSession,
@@ -103,7 +117,7 @@ export async function GET(request: Request, context: RouteContext) {
       expired,
       expiresAt: getSessionExpiresAtIso(typedSession.created_at),
     },
-    items: (items ?? []) as QueueItem[],
+    items: normalizedItems,
   });
 }
 
@@ -176,7 +190,8 @@ export async function POST(request: Request, context: RouteContext) {
         ? body.requested_by
         : "";
   const requestedBy =
-    rawRequestedBy.trim().slice(0, 30) || DICTIONARY[locale].guest.guestFallback;
+    stripPackedAvatar(rawRequestedBy).slice(0, 30) ||
+    DICTIONARY[locale].guest.guestFallback;
 
   const rawAvatarId =
     typeof body.avatarId === "string"
@@ -193,7 +208,10 @@ export async function POST(request: Request, context: RouteContext) {
     typeof body.artist === "string" ? body.artist.trim() || null : null;
 
   const supabase = getSupabaseServerClient();
-  await runLazyExpiredSessionCleanup(supabase);
+  const [caps] = await Promise.all([
+    getSchemaCapabilities(supabase),
+    runLazyExpiredSessionCleanup(supabase),
+  ]);
 
   // 1. Verificar que la sesión exista, esté activa y no haya expirado (12h)
   const { data: sessionData, error: sessionError } = await supabase
@@ -203,6 +221,7 @@ export async function POST(request: Request, context: RouteContext) {
     .maybeSingle();
 
   if (sessionError) {
+    console.error("[POST /api/sessions/[code]/queue] Session error:", sessionError);
     return NextResponse.json(
       {
         error:
@@ -261,9 +280,14 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  const existingQueue = (existingQueueData ?? []) as Array<
-    Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
-  >;
+  const existingQueue = (
+    (existingQueueData ?? []) as Array<
+      Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
+    >
+  ).map((row) => ({
+    ...row,
+    requested_by: stripPackedAvatar(row.requested_by) || null,
+  }));
 
   // Límite de 100 canciones por sesión
   if (existingQueue.length >= MAX_QUEUE_ITEMS_PER_SESSION) {
@@ -350,25 +374,37 @@ export async function POST(request: Request, context: RouteContext) {
   const finalArtist =
     (rawArtist ?? verification.song?.artist ?? null)?.slice(0, 100) ?? null;
 
+  const insertPayload: Record<string, unknown> = caps.hasQueueAvatarColumn
+    ? {
+        session_id: session.id,
+        song_id: verification.song?.id ?? null,
+        youtube_video_id: youtubeVideoId,
+        title: finalTitle,
+        artist: finalArtist,
+        requested_by: requestedBy,
+        avatar_id: avatarId,
+        position: maxOverallPos + 1,
+        status: "pending",
+      }
+    : {
+        session_id: session.id,
+        song_id: verification.song?.id ?? null,
+        youtube_video_id: youtubeVideoId,
+        title: finalTitle,
+        artist: finalArtist,
+        requested_by: packRequesterWithAvatar(requestedBy, avatarId),
+        position: maxOverallPos + 1,
+        status: "pending",
+      };
+
   const { data: inserted, error: insertError } = await supabase
     .from("queue_items")
-    .insert({
-      session_id: session.id,
-      song_id: verification.song?.id ?? null,
-      youtube_video_id: youtubeVideoId,
-      title: finalTitle,
-      artist: finalArtist,
-      requested_by: requestedBy,
-      avatar_id: avatarId,
-      position: maxOverallPos + 1,
-      status: "pending",
-    })
-    .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-    )
+    .insert(insertPayload)
+    .select(getQueueSelectFields(caps))
     .single();
 
   if (insertError || !inserted) {
+    console.error("[POST /api/sessions/[code]/queue] Insert error:", insertError);
     return NextResponse.json(
       {
         error:
@@ -380,9 +416,12 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  const insertedItem = inserted as QueueItem;
+  const insertedItem = normalizeQueueItem(
+    inserted as unknown as Omit<QueueItem, "avatar_id"> & {
+      avatar_id?: string | null;
+    }
+  );
 
-  // Si corresponde intercalar antes del final, re-secuenciar las posiciones pendientes
   const orderedPendingIds = pendingItems.map((row) => row.id);
   orderedPendingIds.splice(insertIndex, 0, insertedItem.id);
 

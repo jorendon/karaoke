@@ -10,12 +10,20 @@ import {
 import {
   MAX_SESSIONS_PER_IP_PER_HOUR,
   SESSION_RATE_WINDOW_MS,
+  checkAndRecordInMemorySessionRate,
   extractClientIp,
   getSessionExpiresAtIso,
   hashClientIp,
   isSessionEffectivelyActive,
   runLazyExpiredSessionCleanup,
 } from "@/lib/sessionLifecycle";
+import {
+  getPublicSystemOwnerId,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+  rememberSessionLanguage,
+} from "@/lib/dbCompat";
 import {
   DICTIONARY,
   normalizeLocale,
@@ -30,7 +38,10 @@ export async function GET(request: Request) {
   if (auth.response) return auth.response;
 
   const supabase = getSupabaseServerClient();
-  await runLazyExpiredSessionCleanup(supabase);
+  const [caps] = await Promise.all([
+    getSchemaCapabilities(supabase),
+    runLazyExpiredSessionCleanup(supabase),
+  ]);
 
   const url = new URL(request.url);
   const includeAll =
@@ -38,9 +49,7 @@ export async function GET(request: Request) {
 
   let query = supabase
     .from("sessions")
-    .select(
-      "id, code, name, owner_id, is_active, language, created_at, closed_at"
-    );
+    .select(getSessionSelectFields(caps));
 
   if (!includeAll) {
     query = query.eq("owner_id", auth.user.id);
@@ -52,13 +61,18 @@ export async function GET(request: Request) {
     .limit(100);
 
   if (error) {
+    console.error("[GET /api/sessions] Supabase error:", error);
     return NextResponse.json(
       { error: "No se pudieron obtener las sesiones." },
       { status: 500 }
     );
   }
 
-  const sessions = (sessionsData ?? []) as Session[];
+  const sessions = (
+    (sessionsData ?? []) as unknown as Array<
+      Omit<Session, "language"> & { language?: string | null }
+    >
+  ).map((row) => normalizeSessionRow(row));
   const sessionIds = sessions.map((s) => s.id);
 
   const queueCounts = new Map<string, number>();
@@ -79,7 +93,7 @@ export async function GET(request: Request) {
     ...session,
     is_active: isSessionEffectivelyActive(session),
     expiresAt: getSessionExpiresAtIso(session.created_at),
-    publicUrl: buildSessionPublicUrl(session.code),
+    publicUrl: buildSessionPublicUrl(session.code, session.language),
     activeQueueCount: queueCounts.get(session.id) ?? 0,
   }));
 
@@ -101,31 +115,50 @@ export async function POST(request: Request) {
   }
 
   const locale = resolveRequestLocale(request, body.language);
-  const language = normalizeLocale(
-    typeof body.language === "string" ? body.language : locale
-  ) ?? "es";
+  const language =
+    normalizeLocale(
+      typeof body.language === "string" ? body.language : locale
+    ) ?? "es";
 
   const currentUser = await getCurrentUser();
   const supabase = getSupabaseServerClient();
 
-  await runLazyExpiredSessionCleanup(supabase);
+  const [caps] = await Promise.all([
+    getSchemaCapabilities(supabase),
+    runLazyExpiredSessionCleanup(supabase),
+  ]);
 
   const clientIp = extractClientIp(request);
   const ipHash = hashClientIp(clientIp);
 
-  // Límite de abuso: máximo 5 sesiones por IP por hora (los administradores autenticados quedan exentos)
+  // Límite de abuso: máximo 5 sesiones por IP por hora (admins exentos)
   if (currentUser?.role !== "admin") {
-    const oneHourAgoIso = new Date(
-      Date.now() - SESSION_RATE_WINDOW_MS
-    ).toISOString();
+    if (caps.hasSessionV2Columns) {
+      const oneHourAgoIso = new Date(
+        Date.now() - SESSION_RATE_WINDOW_MS
+      ).toISOString();
 
-    const { count: recentCount, error: rateError } = await supabase
-      .from("sessions")
-      .select("id", { count: "exact", head: true })
-      .eq("created_ip_hash", ipHash)
-      .gte("created_at", oneHourAgoIso);
+      const { count: recentCount, error: rateError } = await supabase
+        .from("sessions")
+        .select("id", { count: "exact", head: true })
+        .eq("created_ip_hash", ipHash)
+        .gte("created_at", oneHourAgoIso);
 
-    if (!rateError && (recentCount ?? 0) >= MAX_SESSIONS_PER_IP_PER_HOUR) {
+      if (!rateError && (recentCount ?? 0) >= MAX_SESSIONS_PER_IP_PER_HOUR) {
+        return NextResponse.json(
+          {
+            error: DICTIONARY[locale].apiErrors.rateLimitSessions,
+            code: "RATE_LIMIT_SESSIONS",
+          },
+          {
+            status: 429,
+            headers: {
+              "Retry-After": "3600",
+            },
+          }
+        );
+      }
+    } else if (!checkAndRecordInMemorySessionRate(ipHash)) {
       return NextResponse.json(
         {
           error: DICTIONARY[locale].apiErrors.rateLimitSessions,
@@ -156,32 +189,74 @@ export async function POST(request: Request) {
 
   const name = rawName || DICTIONARY[language].host.defaultSessionName;
 
-  let created: Session | null = null;
+  // Si la BD aún tiene owner_id NOT NULL (esquema v1), usar el dueño técnico inactivo
+  let resolvedOwnerId: string | null = currentUser?.id ?? null;
+  if (!resolvedOwnerId && !caps.hasSessionV2Columns) {
+    resolvedOwnerId = await getPublicSystemOwnerId(supabase);
+    if (!resolvedOwnerId) {
+      console.error(
+        "[POST /api/sessions] Could not obtain fallback public system owner in app_users"
+      );
+      return NextResponse.json(
+        {
+          error:
+            locale === "en"
+              ? "Could not create session."
+              : "No se pudo crear la sesión.",
+        },
+        { status: 500 }
+      );
+    }
+  }
 
-  // Reintenta hasta 5 veces ante la remota colisión de código único
+  let created: Session | null = null;
+  const selectFields = getSessionSelectFields(caps);
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = generateSessionCode();
+    const insertPayload: Record<string, unknown> = caps.hasSessionV2Columns
+      ? {
+          code,
+          name,
+          owner_id: resolvedOwnerId,
+          is_active: true,
+          language,
+          created_ip_hash: ipHash,
+        }
+      : {
+          code,
+          name,
+          owner_id: resolvedOwnerId,
+          is_active: true,
+        };
+
     const { data, error } = await supabase
       .from("sessions")
-      .insert({
-        code,
-        name,
-        owner_id: currentUser?.id ?? null,
-        is_active: true,
-        language,
-        created_ip_hash: ipHash,
-      })
-      .select(
-        "id, code, name, owner_id, is_active, language, created_at, closed_at"
-      )
+      .insert(insertPayload)
+      .select(selectFields)
       .single();
 
     if (!error && data) {
-      created = data as Session;
+      rememberSessionLanguage(code, language);
+      created = normalizeSessionRow(
+        data as unknown as Omit<Session, "language"> & {
+          language?: string | null;
+        }
+      );
       break;
     }
 
+    // Si v2 tenía columnas pero owner_id seguía NOT NULL (23502), resolver owner técnico y reintentar
+    if (error?.code === "23502" && !resolvedOwnerId) {
+      const fallbackOwner = await getPublicSystemOwnerId(supabase);
+      if (fallbackOwner) {
+        resolvedOwnerId = fallbackOwner;
+        continue;
+      }
+    }
+
     if (error?.code !== "23505") {
+      console.error("[POST /api/sessions] Insert failed:", error);
       return NextResponse.json(
         {
           error:
@@ -206,13 +281,17 @@ export async function POST(request: Request) {
     );
   }
 
-  const { publicUrl, qrDataUrl } = await generateSessionQrDataUrl(created.code);
+  const { publicUrl, qrDataUrl } = await generateSessionQrDataUrl(
+    created.code,
+    language
+  );
   const hostUrl = `/host/${created.code}`;
 
   const response = NextResponse.json(
     {
       session: {
         ...created,
+        language,
         expiresAt: getSessionExpiresAtIso(created.created_at),
         publicUrl,
         activeQueueCount: 0,

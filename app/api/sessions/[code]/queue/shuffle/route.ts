@@ -71,9 +71,14 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  const items = (queueData ?? []) as Array<
-    Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
-  >;
+  const items = (
+    (queueData ?? []) as Array<
+      Pick<QueueItem, "id" | "requested_by" | "position" | "status" | "created_at">
+    >
+  ).map((row) => ({
+    ...row,
+    requested_by: row.requested_by?.replace(/\u2063av-\d{2}$/, "").trim() || null,
+  }));
 
   const playingItem = items.find((row) => row.status === "playing") ?? null;
   const pendingItems = items.filter((row) => row.status === "pending");

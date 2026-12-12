@@ -5,6 +5,8 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import type { PublicAppUser } from "@/lib/database.types";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { isPublicSessionOwner } from "@/lib/dbCompat";
 
 export const HOST_SESSIONS_COOKIE_NAME = "karaoke_host_sessions";
 const HOST_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24; // 24 horas (> 12h de vida de sesión)
@@ -93,7 +95,7 @@ export type HostAuthorizationResult =
  * Verifica si quien llama puede controlar la sesión como anfitrión:
  * - Admin autenticado en app_users -> acceso total a cualquier sesión
  * - Usuario dueño de la sesión (session.owner_id === user.id) -> autorizado
- * - Sesión pública (owner_id === null) y cookie firmada contiene session.code -> autorizado
+ * - Sesión pública (owner_id NULL o dueño técnico público) y cookie firmada contiene session.code -> autorizado
  */
 export async function authorizeSessionHost(session: {
   code: string;
@@ -113,8 +115,12 @@ export async function authorizeSessionHost(session: {
   }
 
   const normalizedCode = session.code.trim().toLowerCase();
-  if (!session.owner_id && hostCodes.includes(normalizedCode)) {
-    return { authorized: true, actor: "public-host", user };
+  if (hostCodes.includes(normalizedCode)) {
+    const supabase = getSupabaseServerClient();
+    const isPublic = await isPublicSessionOwner(supabase, session.owner_id);
+    if (isPublic) {
+      return { authorized: true, actor: "public-host", user };
+    }
   }
 
   return { authorized: false, actor: null, user };

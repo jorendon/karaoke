@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { syncSessionExpiry } from "@/lib/sessionLifecycle";
+import { getQueueSelectFields, getSchemaCapabilities } from "@/lib/dbCompat";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
 import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
 import type { QueueItem } from "@/lib/database.types";
 
@@ -9,12 +11,6 @@ interface RouteContext {
   params: Promise<{ code: string }>;
 }
 
-/**
- * Avanza la cola de una sesión (anfitrión dueño, anfitrión público con cookie o admin):
- * - Marca el item 'playing' actual como 'played' (o 'skipped' si falló el reproductor).
- * - Promueve el siguiente item 'pending' (menor position) a 'playing'.
- * - Devuelve el nuevo item 'playing' (o null si la cola quedó vacía).
- */
 export async function POST(request: Request, context: RouteContext) {
   const locale = resolveRequestLocale(request);
   const { code } = await context.params;
@@ -40,6 +36,8 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+
   const { data: session, error: sessionError } = await supabase
     .from("sessions")
     .select("id, code, owner_id, is_active, created_at")
@@ -84,7 +82,6 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  // 1. Marcar cualquier 'playing' actual como 'played' o 'skipped'
   const { error: markError } = await supabase
     .from("queue_items")
     .update({ status: markCurrentAs })
@@ -103,12 +100,10 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  // 2. Buscar siguiente 'pending' con menor position
+  const queueSelect = getQueueSelectFields(caps);
   const { data: nextPending, error: nextError } = await supabase
     .from("queue_items")
-    .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-    )
+    .select(queueSelect)
     .eq("session_id", session.id)
     .eq("status", "pending")
     .order("position", { ascending: true })
@@ -132,16 +127,15 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json({ current: null });
   }
 
+  const nextId = (nextPending as unknown as { id: string }).id;
   const { data: promoted, error: promoteError } = await supabase
     .from("queue_items")
     .update({ status: "playing" })
-    .eq("id", nextPending.id)
-    .select(
-      "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-    )
+    .eq("id", nextId)
+    .select(queueSelect)
     .single();
 
-  if (promoteError) {
+  if (promoteError || !promoted) {
     return NextResponse.json(
       {
         error:
@@ -153,5 +147,10 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  return NextResponse.json({ current: promoted as QueueItem });
+  const normalized = normalizeQueueItem(
+    promoted as unknown as Omit<QueueItem, "avatar_id"> & {
+      avatar_id?: string | null;
+    }
+  );
+  return NextResponse.json({ current: normalized });
 }

@@ -9,6 +9,12 @@ import {
   isSessionEffectivelyActive,
   runLazyExpiredSessionCleanup,
 } from "@/lib/sessionLifecycle";
+import {
+  getPublicSystemOwnerId,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
 import type { Playlist, PlaylistItem, Session } from "@/lib/database.types";
 import { AppHeader } from "@/components/AppHeader";
 import type { SavedPlaylist } from "@/components/PlaylistsSection";
@@ -28,15 +34,17 @@ export default async function DashboardPage() {
   }
 
   const supabase = getSupabaseServerClient();
-  await runLazyExpiredSessionCleanup(supabase);
+  const [caps, publicSystemOwnerId] = await Promise.all([
+    getSchemaCapabilities(supabase),
+    getPublicSystemOwnerId(supabase),
+    runLazyExpiredSessionCleanup(supabase),
+  ]);
 
   const isAdmin = user.role === "admin";
 
   let sessionsQuery = supabase
     .from("sessions")
-    .select(
-      "id, code, name, owner_id, is_active, language, created_at, closed_at"
-    );
+    .select(getSessionSelectFields(caps));
 
   if (!isAdmin) {
     sessionsQuery = sessionsQuery.eq("owner_id", user.id);
@@ -54,7 +62,11 @@ export default async function DashboardPage() {
       .order("created_at", { ascending: false }),
   ]);
 
-  const rawSessions = (sessionsData ?? []) as Session[];
+  const rawSessions = (
+    (sessionsData ?? []) as unknown as Array<
+      Omit<Session, "language"> & { language?: string | null }
+    >
+  ).map((row) => normalizeSessionRow(row));
   const sessionIds = rawSessions.map((s) => s.id);
   const rawPlaylists = (playlistsData ?? []) as Playlist[];
   const playlistIds = rawPlaylists.map((p) => p.id);
@@ -92,12 +104,18 @@ export default async function DashboardPage() {
     itemsByPlaylist.set(row.playlist_id, list);
   }
 
-  const initialSessions: DashboardSession[] = rawSessions.map((session) => ({
-    ...session,
-    is_active: isSessionEffectivelyActive(session),
-    publicUrl: buildSessionPublicUrl(session.code),
-    activeQueueCount: queueCounts.get(session.id) ?? 0,
-  }));
+  const initialSessions: DashboardSession[] = rawSessions.map((session) => {
+    const isPublic =
+      !session.owner_id ||
+      Boolean(publicSystemOwnerId && session.owner_id === publicSystemOwnerId);
+    return {
+      ...session,
+      owner_id: isPublic ? null : session.owner_id,
+      is_active: isSessionEffectivelyActive(session),
+      publicUrl: buildSessionPublicUrl(session.code, session.language),
+      activeQueueCount: queueCounts.get(session.id) ?? 0,
+    };
+  });
 
   const initialPlaylists: SavedPlaylist[] = rawPlaylists.map((playlist) => ({
     ...playlist,

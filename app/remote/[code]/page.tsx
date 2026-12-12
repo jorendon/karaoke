@@ -4,6 +4,13 @@ import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { generateSessionQrDataUrl } from "@/lib/sessions";
 import { syncSessionExpiry } from "@/lib/sessionLifecycle";
+import {
+  getQueueSelectFields,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
 import type { QueueItem, Session } from "@/lib/database.types";
 import { HostRemoteClient } from "./HostRemoteClient";
 
@@ -28,18 +35,23 @@ export default async function HostRemotePage({ params }: PageProps) {
   const cleanCode = code.trim().toLowerCase();
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+
   const { data } = await supabase
     .from("sessions")
-    .select(
-      "id, code, name, owner_id, is_active, language, created_at, closed_at"
-    )
+    .select(getSessionSelectFields(caps))
     .eq("code", cleanCode)
     .maybeSingle();
 
-  const session = data as Session | null;
-  if (!session) {
+  if (!data) {
     notFound();
   }
+
+  const session = normalizeSessionRow(
+    data as unknown as Omit<Session, "language"> & {
+      language?: string | null;
+    }
+  );
 
   const auth = await authorizeSessionHost({
     code: session.code,
@@ -54,16 +66,20 @@ export default async function HostRemotePage({ params }: PageProps) {
   const effectiveIsActive = session.is_active && !expired;
 
   const [{ publicUrl, qrDataUrl }, { data: queueData }] = await Promise.all([
-    generateSessionQrDataUrl(session.code),
+    generateSessionQrDataUrl(session.code, session.language),
     supabase
       .from("queue_items")
-      .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-      )
+      .select(getQueueSelectFields(caps))
       .eq("session_id", session.id)
       .order("position", { ascending: true })
       .order("created_at", { ascending: true }),
   ]);
+
+  const normalizedQueue = (
+    (queueData ?? []) as unknown as Array<
+      Omit<QueueItem, "avatar_id"> & { avatar_id?: string | null }
+    >
+  ).map((row) => normalizeQueueItem(row));
 
   return (
     <HostRemoteClient
@@ -71,7 +87,7 @@ export default async function HostRemotePage({ params }: PageProps) {
       code={session.code}
       name={session.name}
       initialIsActive={effectiveIsActive}
-      initialQueue={(queueData ?? []) as QueueItem[]}
+      initialQueue={normalizedQueue}
       publicUrl={publicUrl}
       qrDataUrl={qrDataUrl}
       hostDisplayName={auth.user?.display_name || auth.user?.username || "Host"}

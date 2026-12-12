@@ -8,7 +8,14 @@ import {
   runLazyExpiredSessionCleanup,
   syncSessionExpiry,
 } from "@/lib/sessionLifecycle";
-import type { AppLocale, QueueItem, Session } from "@/lib/database.types";
+import {
+  getQueueSelectFields,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
+import type { QueueItem, Session } from "@/lib/database.types";
 import { HostScreenClient } from "./HostScreenClient";
 import { HostUnauthorizedClient } from "./HostUnauthorizedClient";
 
@@ -33,24 +40,28 @@ export default async function HostSessionPage({ params }: PageProps) {
   const cleanCode = code.trim().toLowerCase();
 
   const supabase = getSupabaseServerClient();
-  await runLazyExpiredSessionCleanup(supabase);
+  const [caps] = await Promise.all([
+    getSchemaCapabilities(supabase),
+    runLazyExpiredSessionCleanup(supabase),
+  ]);
 
   const { data } = await supabase
     .from("sessions")
-    .select(
-      "id, code, name, owner_id, is_active, language, created_at, closed_at"
-    )
+    .select(getSessionSelectFields(caps))
     .eq("code", cleanCode)
     .maybeSingle();
 
-  const session = data as Session | null;
-  if (!session) {
+  if (!data) {
     notFound();
   }
 
-  const sessionLanguage: AppLocale = session.language === "en" ? "en" : "es";
+  const session = normalizeSessionRow(
+    data as unknown as Omit<Session, "language"> & {
+      language?: string | null;
+    }
+  );
+  const sessionLanguage = session.language;
 
-  // Permitir al navegador creador (cookie firmada), al dueño autenticado o a un admin
   const auth = await authorizeSessionHost({
     code: session.code,
     owner_id: session.owner_id,
@@ -70,16 +81,20 @@ export default async function HostSessionPage({ params }: PageProps) {
   const expiresAt = getSessionExpiresAtIso(session.created_at);
 
   const [{ publicUrl, qrDataUrl }, { data: queueData }] = await Promise.all([
-    generateSessionQrDataUrl(session.code),
+    generateSessionQrDataUrl(session.code, sessionLanguage),
     supabase
       .from("queue_items")
-      .select(
-        "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-      )
+      .select(getQueueSelectFields(caps))
       .eq("session_id", session.id)
       .order("position", { ascending: true })
       .order("created_at", { ascending: true }),
   ]);
+
+  const normalizedQueue = (
+    (queueData ?? []) as unknown as Array<
+      Omit<QueueItem, "avatar_id"> & { avatar_id?: string | null }
+    >
+  ).map((row) => normalizeQueueItem(row));
 
   return (
     <HostScreenClient
@@ -89,7 +104,7 @@ export default async function HostSessionPage({ params }: PageProps) {
       initialIsActive={effectiveIsActive}
       expiresAt={expiresAt}
       initialLanguage={sessionLanguage}
-      initialQueue={(queueData ?? []) as QueueItem[]}
+      initialQueue={normalizedQueue}
       publicUrl={publicUrl}
       qrDataUrl={qrDataUrl}
       hostDisplayName={auth.user?.display_name || auth.user?.username || ""}

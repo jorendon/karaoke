@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import {
+  getSchemaCapabilities,
+  rememberSessionLanguage,
+} from "@/lib/dbCompat";
+import {
   DICTIONARY,
   normalizeLocale,
   resolveRequestLocale,
@@ -11,10 +15,6 @@ interface RouteContext {
   params: Promise<{ code: string }>;
 }
 
-/**
- * Permite al anfitrión actualizar el idioma de la sesión para que los nuevos
- * invitados que escaneen el QR inicien en el idioma del anfitrión.
- */
 export async function PATCH(request: Request, context: RouteContext) {
   const locale = resolveRequestLocale(request);
   const { code } = await context.params;
@@ -54,6 +54,8 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+
   const { data: session, error } = await supabase
     .from("sessions")
     .select("id, code, owner_id")
@@ -78,21 +80,25 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  const { error: updateError } = await supabase
-    .from("sessions")
-    .update({ language: nextLanguage })
-    .eq("id", session.id);
+  rememberSessionLanguage(session.code, nextLanguage);
 
-  if (updateError) {
-    return NextResponse.json(
-      {
-        error:
-          locale === "en"
-            ? "Could not update session language."
-            : "No se pudo actualizar el idioma de la sesión.",
-      },
-      { status: 500 }
-    );
+  if (caps.hasSessionV2Columns) {
+    const { error: updateError } = await supabase
+      .from("sessions")
+      .update({ language: nextLanguage })
+      .eq("id", session.id);
+
+    if (updateError) {
+      return NextResponse.json(
+        {
+          error:
+            locale === "en"
+              ? "Could not update session language."
+              : "No se pudo actualizar el idioma de la sesión.",
+        },
+        { status: 500 }
+      );
+    }
   }
 
   return NextResponse.json({ ok: true, language: nextLanguage });

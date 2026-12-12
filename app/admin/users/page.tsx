@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { PUBLIC_SYSTEM_USERNAME } from "@/lib/dbCompat";
 import type { PublicAppUser } from "@/lib/database.types";
 import { AppHeader } from "@/components/AppHeader";
 import { AdminUsersClient } from "./AdminUsersClient";
@@ -26,6 +27,7 @@ export default async function AdminUsersPage() {
   const { data } = await supabase
     .from("app_users")
     .select("id, username, display_name, role, is_active, created_at")
+    .neq("username", PUBLIC_SYSTEM_USERNAME)
     .order("created_at", { ascending: false });
 
   const users = (data ?? []) as PublicAppUser[];

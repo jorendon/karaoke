@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAdminUser } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
+import { PUBLIC_SYSTEM_USERNAME } from "@/lib/dbCompat";
 import type { UserRole } from "@/lib/database.types";
 
 const USERNAME_REGEX = /^[a-z0-9][a-z0-9._-]{2,31}$/;
@@ -14,6 +15,7 @@ export async function GET() {
   const { data, error } = await supabase
     .from("app_users")
     .select("id, username, display_name, role, is_active, created_at")
+    .neq("username", PUBLIC_SYSTEM_USERNAME)
     .order("created_at", { ascending: false });
 
   if (error) {

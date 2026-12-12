@@ -5,7 +5,14 @@ import {
   getSessionExpiresAtIso,
   syncSessionExpiry,
 } from "@/lib/sessionLifecycle";
-import type { AppLocale, QueueItem, Session, Song } from "@/lib/database.types";
+import {
+  getQueueSelectFields,
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
+import type { QueueItem, Session, Song } from "@/lib/database.types";
 import { GuestScreenClient } from "./GuestScreenClient";
 import { GuestStatusClient } from "./GuestStatusClient";
 
@@ -30,22 +37,24 @@ export default async function GuestSessionPage({ params }: PageProps) {
   const cleanCode = code.trim().toLowerCase();
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+
   const { data } = await supabase
     .from("sessions")
-    .select("id, code, name, is_active, language, created_at, closed_at")
+    .select(getSessionSelectFields(caps))
     .eq("code", cleanCode)
     .maybeSingle();
 
-  const session = data as Pick<
-    Session,
-    "id" | "code" | "name" | "is_active" | "language" | "created_at" | "closed_at"
-  > | null;
-
-  if (!session) {
+  if (!data) {
     return <GuestStatusClient variant="not-found" code={cleanCode} />;
   }
 
-  const sessionLanguage: AppLocale = session.language === "en" ? "en" : "es";
+  const session = normalizeSessionRow(
+    data as unknown as Omit<Session, "language"> & {
+      language?: string | null;
+    }
+  );
+  const sessionLanguage = session.language;
   const expired = await syncSessionExpiry(supabase, session);
   const effectiveIsActive = session.is_active && !expired;
 
@@ -66,9 +75,7 @@ export default async function GuestSessionPage({ params }: PageProps) {
     [
       supabase
         .from("queue_items")
-        .select(
-          "id, session_id, song_id, youtube_video_id, title, artist, requested_by, avatar_id, position, status, created_at"
-        )
+        .select(getQueueSelectFields(caps))
         .eq("session_id", session.id)
         .order("position", { ascending: true })
         .order("created_at", { ascending: true }),
@@ -84,6 +91,12 @@ export default async function GuestSessionPage({ params }: PageProps) {
     ]
   );
 
+  const normalizedQueue = (
+    (queueData ?? []) as unknown as Array<
+      Omit<QueueItem, "avatar_id"> & { avatar_id?: string | null }
+    >
+  ).map((row) => normalizeQueueItem(row));
+
   return (
     <GuestScreenClient
       sessionId={session.id}
@@ -92,7 +105,7 @@ export default async function GuestSessionPage({ params }: PageProps) {
       initialIsActive={effectiveIsActive}
       expiresAt={expiresAt}
       initialLanguage={sessionLanguage}
-      initialQueue={(queueData ?? []) as QueueItem[]}
+      initialQueue={normalizedQueue}
       initialSongs={(songsData ?? []) as Song[]}
       initialArtists={filters.artists}
       initialGenres={filters.genres}

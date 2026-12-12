@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { normalizeQueueItem } from "@/lib/requesterCodec";
 import type { QueueItem } from "@/lib/database.types";
 
 interface UseSessionQueueRealtimeOptions {
@@ -31,12 +32,11 @@ export function useSessionQueueRealtime({
   expiresAt,
 }: UseSessionQueueRealtimeOptions) {
   const [items, setItems] = useState<QueueItem[]>(() =>
-    sortQueueItems(initialItems)
+    sortQueueItems(initialItems.map((item) => normalizeQueueItem(item)))
   );
   const [isActive, setIsActive] = useState<boolean>(initialIsActive);
   const [connected, setConnected] = useState<boolean>(false);
 
-  // Cerrar automáticamente en cliente si la sesión cumple sus 12 horas abierta en pantalla
   useEffect(() => {
     if (!expiresAt || !isActive) return;
     const expiryMs = new Date(expiresAt).getTime();
@@ -66,7 +66,9 @@ export function useSessionQueueRealtime({
         items?: QueueItem[];
       };
       if (data.items) {
-        setItems(sortQueueItems(data.items));
+        setItems(
+          sortQueueItems(data.items.map((item) => normalizeQueueItem(item)))
+        );
       }
       if (typeof data.session?.is_active === "boolean") {
         setIsActive(data.session.is_active);
@@ -91,13 +93,13 @@ export function useSessionQueueRealtime({
         },
         (payload) => {
           if (payload.eventType === "INSERT" && payload.new) {
-            const incoming = payload.new as QueueItem;
+            const incoming = normalizeQueueItem(payload.new as QueueItem);
             setItems((prev) => {
               const filtered = prev.filter((item) => item.id !== incoming.id);
               return sortQueueItems([...filtered, incoming]);
             });
           } else if (payload.eventType === "UPDATE" && payload.new) {
-            const updated = payload.new as QueueItem;
+            const updated = normalizeQueueItem(payload.new as QueueItem);
             setItems((prev) =>
               sortQueueItems(
                 prev.map((item) => (item.id === updated.id ? updated : item))

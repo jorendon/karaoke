@@ -2,6 +2,7 @@ import "server-only";
 
 import { createHmac } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getPublicSystemOwnerId } from "@/lib/dbCompat";
 
 export const SESSION_TTL_HOURS = 12;
 export const SESSION_TTL_MS = SESSION_TTL_HOURS * 60 * 60 * 1000;
@@ -17,6 +18,24 @@ export const MAX_QUEUE_ITEMS_PER_SESSION = 100;
 
 const CLEANUP_THROTTLE_MS = 5 * 60 * 1000;
 let lastCleanupTimestamp = 0;
+
+// Respaldo de rate-limit en memoria si la BD aún no tiene la columna created_ip_hash
+const inMemorySessionRateHits = new Map<string, number[]>();
+
+export function checkAndRecordInMemorySessionRate(ipHash: string): boolean {
+  const now = Date.now();
+  const cutoff = now - SESSION_RATE_WINDOW_MS;
+  const recent = (inMemorySessionRateHits.get(ipHash) ?? []).filter(
+    (ts) => ts >= cutoff
+  );
+  if (recent.length >= MAX_SESSIONS_PER_IP_PER_HOUR) {
+    inMemorySessionRateHits.set(ipHash, recent);
+    return false;
+  }
+  recent.push(now);
+  inMemorySessionRateHits.set(ipHash, recent);
+  return true;
+}
 
 export function getSessionExpiresAtMs(createdAt: string): number {
   return new Date(createdAt).getTime() + SESSION_TTL_MS;
@@ -117,12 +136,20 @@ export async function runLazyExpiredSessionCleanup(
       .eq("is_active", true)
       .lte("created_at", expiryCutoffIso);
 
-    // Las sesiones públicas expiradas (>24h) se eliminan junto con su cola vía ON DELETE CASCADE
     await supabase
       .from("sessions")
       .delete()
       .is("owner_id", null)
       .lte("created_at", deleteCutoffIso);
+
+    const systemOwnerId = await getPublicSystemOwnerId(supabase);
+    if (systemOwnerId) {
+      await supabase
+        .from("sessions")
+        .delete()
+        .eq("owner_id", systemOwnerId)
+        .lte("created_at", deleteCutoffIso);
+    }
   } catch {
     // No bloquear solicitudes de usuarios si falla una limpieza oportunista
   }

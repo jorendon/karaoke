@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { authorizeSessionHost } from "@/lib/auth/hostCookie";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  getSchemaCapabilities,
+  getSessionSelectFields,
+  normalizeSessionRow,
+} from "@/lib/dbCompat";
 import { DICTIONARY, resolveRequestLocale } from "@/lib/i18n/dictionary";
+import type { Session } from "@/lib/database.types";
 
 interface RouteContext {
   params: Promise<{ code: string }>;
@@ -22,9 +28,12 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const supabase = getSupabaseServerClient();
+  const caps = await getSchemaCapabilities(supabase);
+  const selectFields = getSessionSelectFields(caps);
+
   const { data: existing, error: fetchError } = await supabase
     .from("sessions")
-    .select("id, code, name, owner_id, is_active, language, created_at, closed_at")
+    .select(selectFields)
     .eq("code", cleanCode)
     .maybeSingle();
 
@@ -47,9 +56,15 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
+  const session = normalizeSessionRow(
+    existing as unknown as Omit<Session, "language"> & {
+      language?: string | null;
+    }
+  );
+
   const auth = await authorizeSessionHost({
-    code: existing.code,
-    owner_id: existing.owner_id,
+    code: session.code,
+    owner_id: session.owner_id,
   });
 
   if (!auth.authorized) {
@@ -59,8 +74,8 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  if (!existing.is_active) {
-    return NextResponse.json({ session: existing });
+  if (!session.is_active) {
+    return NextResponse.json({ session });
   }
 
   const { data: updated, error: updateError } = await supabase
@@ -69,11 +84,11 @@ export async function POST(request: Request, context: RouteContext) {
       is_active: false,
       closed_at: new Date().toISOString(),
     })
-    .eq("id", existing.id)
-    .select("id, code, name, owner_id, is_active, language, created_at, closed_at")
+    .eq("id", session.id)
+    .select(selectFields)
     .single();
 
-  if (updateError) {
+  if (updateError || !updated) {
     return NextResponse.json(
       {
         error:
@@ -85,5 +100,11 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 
-  return NextResponse.json({ session: updated });
+  return NextResponse.json({
+    session: normalizeSessionRow(
+      updated as unknown as Omit<Session, "language"> & {
+        language?: string | null;
+      }
+    ),
+  });
 }
