@@ -34,6 +34,7 @@ export interface DashboardSession extends Session {
 interface DashboardClientProps {
   initialSessions: DashboardSession[];
   initialPlaylists: SavedPlaylist[];
+  isAdmin?: boolean;
 }
 
 interface QrModalState {
@@ -46,6 +47,7 @@ interface QrModalState {
 export function DashboardClient({
   initialSessions,
   initialPlaylists,
+  isAdmin = false,
 }: DashboardClientProps) {
   const [sessions, setSessions] = useState<DashboardSession[]>(initialSessions);
   const [newName, setNewName] = useState("");
@@ -333,13 +335,23 @@ export function DashboardClient({
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-ok/15 px-2.5 py-0.5 text-xs font-medium text-ok">
-                        <Disc3
-                          className="animate-spin-slow h-3.5 w-3.5"
-                          aria-hidden="true"
-                        />
-                        Activa
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-ok/15 px-2.5 py-0.5 text-xs font-medium text-ok">
+                          <Disc3
+                            className="animate-spin-slow h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                          Activa
+                        </span>
+                        {isAdmin && !session.owner_id && (
+                          <span className="rounded-md bg-stage/15 px-2 py-0.5 text-[11px] font-semibold text-stage">
+                            Pública
+                          </span>
+                        )}
+                        <span className="rounded-md bg-elevated px-2 py-0.5 font-mono text-[11px] uppercase text-ink-secondary">
+                          {session.language || "es"}
+                        </span>
+                      </div>
                       <h3 className="mt-2 text-xl font-bold tracking-tight text-ink">
                         {session.name}
                       </h3>

@@ -5,6 +5,10 @@ import { Users } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { buildSessionPublicUrl } from "@/lib/sessions";
+import {
+  isSessionEffectivelyActive,
+  runLazyExpiredSessionCleanup,
+} from "@/lib/sessionLifecycle";
 import type { Playlist, PlaylistItem, Session } from "@/lib/database.types";
 import { AppHeader } from "@/components/AppHeader";
 import type { SavedPlaylist } from "@/components/PlaylistsSection";
@@ -24,13 +28,25 @@ export default async function DashboardPage() {
   }
 
   const supabase = getSupabaseServerClient();
+  await runLazyExpiredSessionCleanup(supabase);
+
+  const isAdmin = user.role === "admin";
+
+  let sessionsQuery = supabase
+    .from("sessions")
+    .select(
+      "id, code, name, owner_id, is_active, language, created_at, closed_at"
+    );
+
+  if (!isAdmin) {
+    sessionsQuery = sessionsQuery.eq("owner_id", user.id);
+  }
+
   const [{ data: sessionsData }, { data: playlistsData }] = await Promise.all([
-    supabase
-      .from("sessions")
-      .select("id, code, name, owner_id, is_active, created_at, closed_at")
-      .eq("owner_id", user.id)
+    sessionsQuery
       .order("is_active", { ascending: false })
-      .order("created_at", { ascending: false }),
+      .order("created_at", { ascending: false })
+      .limit(100),
     supabase
       .from("playlists")
       .select("id, owner_id, name, created_at")
@@ -78,6 +94,7 @@ export default async function DashboardPage() {
 
   const initialSessions: DashboardSession[] = rawSessions.map((session) => ({
     ...session,
+    is_active: isSessionEffectivelyActive(session),
     publicUrl: buildSessionPublicUrl(session.code),
     activeQueueCount: queueCounts.get(session.id) ?? 0,
   }));
@@ -98,12 +115,13 @@ export default async function DashboardPage() {
               Hola, {user.display_name || user.username}
             </h1>
             <p className="mt-1 text-sm text-ink-secondary">
-              Administra tus fiestas de karaoke, playlists guardadas y comparte
-              el QR con tus invitados.
+              {isAdmin
+                ? "Vista de administrador: ves todas las sesiones activas (públicas y propias) y puedes cerrar cualquiera."
+                : "Administra tus fiestas de karaoke, playlists guardadas y comparte el QR con tus invitados."}
             </p>
           </div>
 
-          {user.role === "admin" && (
+          {isAdmin && (
             <Link
               href="/admin/users"
               className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-surface px-4 py-2.5 text-sm font-medium text-ink transition-colors hover:border-white/20 hover:bg-elevated"
@@ -117,6 +135,7 @@ export default async function DashboardPage() {
         <DashboardClient
           initialSessions={initialSessions}
           initialPlaylists={initialPlaylists}
+          isAdmin={isAdmin}
         />
       </main>
     </div>
