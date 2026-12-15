@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/I18nProvider";
+import { ShareSessionButton } from "@/components/ShareSessionButton";
 
 interface SessionQrCardProps {
   code: string;
@@ -102,6 +103,13 @@ export function SessionQrCard({
       {error && <p className="mt-2 text-xs text-live">{error}</p>}
 
       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        <ShareSessionButton
+          code={code}
+          name={name}
+          publicUrl={publicUrl}
+          variant="secondary"
+        />
+
         <button
           type="button"
           onClick={handleCopy}

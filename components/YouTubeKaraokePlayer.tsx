@@ -71,6 +71,7 @@ interface YouTubeKaraokePlayerProps {
   videoId: string | null;
   queueItemId: string | null;
   nowSinging?: NowSingingOverlayInfo | null;
+  tvMode?: boolean;
   onEnded: (queueItemId: string) => void;
   onError: (queueItemId: string, errorCode: number) => void;
   onPlayStateChange?: (isPlaying: boolean) => void;
@@ -122,7 +123,15 @@ export const YouTubeKaraokePlayer = forwardRef<
   YouTubeKaraokePlayerHandle,
   YouTubeKaraokePlayerProps
 >(function YouTubeKaraokePlayer(
-  { videoId, queueItemId, nowSinging, onEnded, onError, onPlayStateChange },
+  {
+    videoId,
+    queueItemId,
+    nowSinging,
+    tvMode = false,
+    onEnded,
+    onError,
+    onPlayStateChange,
+  },
   ref
 ) {
   const { t } = useI18n();
@@ -365,7 +374,11 @@ export const YouTubeKaraokePlayer = forwardRef<
   return (
     <div
       ref={containerRef}
-      className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl"
+      className={`relative overflow-hidden bg-black shadow-2xl ${
+        tvMode
+          ? "h-full min-h-[260px] w-full flex-1 rounded-2xl border border-white/15"
+          : "aspect-video w-full rounded-2xl border border-white/10"
+      }`}
     >
       {/* Contenedor siempre montado y visible para el iframe oficial de YouTube */}
       <div
@@ -379,23 +392,43 @@ export const YouTubeKaraokePlayer = forwardRef<
       {videoId && nowSinging && (
         <div
           aria-live="polite"
-          className="pointer-events-none absolute left-3 top-3 z-10 max-w-[min(92%,460px)] sm:left-4 sm:top-4"
+          className={`pointer-events-none absolute z-10 ${
+            tvMode
+              ? "left-5 top-5 max-w-[min(90%,560px)]"
+              : "left-3 top-3 max-w-[min(92%,460px)] sm:left-4 sm:top-4"
+          }`}
         >
-          <div className="animate-queue-in flex items-center gap-3 rounded-2xl border border-stage/40 bg-black/70 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
+          <div
+            className={`animate-queue-in flex items-center gap-3 rounded-2xl border border-stage/40 bg-black/75 shadow-xl backdrop-blur-md ${
+              tvMode ? "px-4 py-3" : "px-3.5 py-2.5"
+            }`}
+          >
             <GuestAvatar
               avatarId={nowSinging.avatarId}
               name={nowSinging.singerName}
-              size="md"
+              size={tvMode ? "lg" : "md"}
               className="ring-stage/60"
             />
             <div className="min-w-0">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-stage">
+              <p
+                className={`font-extrabold uppercase tracking-[0.18em] text-stage ${
+                  tvMode ? "text-xs" : "text-[10px]"
+                }`}
+              >
                 {t.host.nowSingingOverlayLabel}
               </p>
-              <p className="truncate text-sm font-black leading-tight text-ink sm:text-base">
+              <p
+                className={`truncate font-black leading-tight text-ink ${
+                  tvMode ? "text-xl sm:text-2xl" : "text-sm sm:text-base"
+                }`}
+              >
                 {nowSinging.singerName}
               </p>
-              <p className="truncate text-xs font-medium text-ink-secondary">
+              <p
+                className={`truncate font-medium text-ink-secondary ${
+                  tvMode ? "text-sm sm:text-base" : "text-xs"
+                }`}
+              >
                 {nowSinging.songTitle}
               </p>
             </div>

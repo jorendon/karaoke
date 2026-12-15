@@ -32,6 +32,7 @@ import {
   formatSessionLocation,
 } from "@/lib/sessionGeo";
 import { SessionQrCard } from "@/components/SessionQrCard";
+import { ShareSessionButton } from "@/components/ShareSessionButton";
 import { PartyBurst } from "@/components/PartyBurst";
 import {
   PlaylistsSection,
@@ -607,6 +608,13 @@ function DashboardContent({
                           />
                           {d.remoteControl}
                         </Link>
+
+                        <ShareSessionButton
+                          code={session.code}
+                          name={session.name}
+                          publicUrl={session.publicUrl}
+                          variant="compact"
+                        />
 
                         <button
                           type="button"

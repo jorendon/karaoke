@@ -90,6 +90,17 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+/* Foco de alto contraste para botones grandes en Modo TV (Samsung Tizen / LG webOS / teclado) */
+.tv-focusable:focus,
+.tv-focusable:focus-visible {
+  outline: 4px solid var(--accent-amber-hover);
+  outline-offset: 3px;
+  box-shadow:
+    0 0 0 6px rgba(245, 158, 11, 0.28),
+    0 12px 30px rgba(0, 0, 0, 0.55);
+  transform: scale(1.03);
+}
+
 /* Aviso de neón para anunciar al próximo cantante */
 @keyframes neonSignPulse {
   0%,

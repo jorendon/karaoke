@@ -18,6 +18,16 @@ export interface TranslationDictionary {
   langToggle: {
     ariaLabel: string;
   };
+  share: {
+    buttonLabel: string;
+    shortLabel: string;
+    shareTitle: string;
+    shareText: string;
+    sharedFeedback: string;
+    copiedFeedback: string;
+    errorFeedback: string;
+    ariaLabel: string;
+  };
   landing: {
     heroBadge: string;
     heroHeadline: string;
@@ -71,6 +81,16 @@ export interface TranslationDictionary {
     fullscreenExitTitle: string;
     fullscreenUnsupported: string;
     fullscreenFailed: string;
+    tvModeButton: string;
+    tvModeEnterTitle: string;
+    tvModeExitButton: string;
+    tvModeExitTitle: string;
+    tvModeScanLabel: string;
+    tvModeCodeLabel: string;
+    tvModeQueueTitle: string;
+    tvModeMoreInQueue: string;
+    tvModeControlsAria: string;
+    tvModeRemoteHint: string;
     live: string;
     connecting: string;
     sessionEndedBadge: string;
@@ -276,6 +296,16 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
     langToggle: {
       ariaLabel: "Cambiar idioma",
     },
+    share: {
+      buttonLabel: "Compartir sesión",
+      shortLabel: "Compartir",
+      shareTitle: "Karaoke en Casa · {name}",
+      shareText: "¡Únete al karaoke y pide tu canción! Código: {code}",
+      sharedFeedback: "¡Sesión compartida!",
+      copiedFeedback: "¡Enlace copiado!",
+      errorFeedback: "No se pudo compartir ni copiar el enlace.",
+      ariaLabel: "Compartir enlace de invitado de la sesión",
+    },
     landing: {
       heroBadge: "Gratis · Sin registro · En tu navegador",
       heroHeadline: "El karaoke de tu fiesta, sin descargar nada",
@@ -341,6 +371,17 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
         "Este navegador no permite activar pantalla completa automáticamente.",
       fullscreenFailed:
         "No se pudo cambiar a pantalla completa en este navegador.",
+      tvModeButton: "Modo TV",
+      tvModeEnterTitle:
+        "Activar Modo TV para pantalla grande y control remoto (T)",
+      tvModeExitButton: "Salir Modo TV",
+      tvModeExitTitle: "Salir del Modo TV (Esc / T)",
+      tvModeScanLabel: "Escanea y pide",
+      tvModeCodeLabel: "Código",
+      tvModeQueueTitle: "En cola ({count})",
+      tvModeMoreInQueue: "+{count} más en cola",
+      tvModeControlsAria: "Controles de Modo TV",
+      tvModeRemoteHint: "Flechas + Enter · Esc para salir",
       live: "En vivo",
       connecting: "Conectando...",
       sessionEndedBadge: "Sesión terminada",
@@ -559,6 +600,16 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
     langToggle: {
       ariaLabel: "Switch language",
     },
+    share: {
+      buttonLabel: "Share session",
+      shortLabel: "Share",
+      shareTitle: "Karaoke at Home · {name}",
+      shareText: "Join the karaoke party and request your song! Code: {code}",
+      sharedFeedback: "Session shared!",
+      copiedFeedback: "Link copied!",
+      errorFeedback: "Could not share or copy the link.",
+      ariaLabel: "Share guest session link",
+    },
     landing: {
       heroBadge: "Free · No sign-up · Right in your browser",
       heroHeadline: "Your party karaoke, nothing to download",
@@ -623,6 +674,16 @@ export const DICTIONARY: Record<Locale, TranslationDictionary> = {
       fullscreenUnsupported:
         "This browser does not support automatic fullscreen mode.",
       fullscreenFailed: "Could not toggle fullscreen in this browser.",
+      tvModeButton: "TV Mode",
+      tvModeEnterTitle: "Switch to TV Mode for big screen & remote control (T)",
+      tvModeExitButton: "Exit TV Mode",
+      tvModeExitTitle: "Exit TV Mode (Esc / T)",
+      tvModeScanLabel: "Scan to sing",
+      tvModeCodeLabel: "Code",
+      tvModeQueueTitle: "Up next ({count})",
+      tvModeMoreInQueue: "+{count} more in queue",
+      tvModeControlsAria: "TV Mode controls",
+      tvModeRemoteHint: "Arrows + Enter · Esc to exit",
       live: "Live",
       connecting: "Connecting...",
       sessionEndedBadge: "Session ended",

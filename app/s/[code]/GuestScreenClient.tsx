@@ -18,6 +18,7 @@ import { PartyBurst } from "@/components/PartyBurst";
 import { GuestAvatar } from "@/components/GuestAvatar";
 import { AvatarPicker } from "@/components/AvatarPicker";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { ShareSessionButton } from "@/components/ShareSessionButton";
 import { I18nProvider, useI18n } from "@/lib/i18n/I18nProvider";
 import { formatMessage } from "@/lib/i18n/dictionary";
 import { isValidAvatarId, resolveAvatar } from "@/lib/avatars";
@@ -206,7 +207,15 @@ function GuestScreenInner({
             </span>
           </div>
 
-          <LanguageToggle />
+          <div className="flex items-center gap-2">
+            <ShareSessionButton
+              code={code}
+              name={name}
+              publicUrl={`/s/${code}`}
+              variant="compact"
+            />
+            <LanguageToggle />
+          </div>
         </div>
 
         <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-ink">

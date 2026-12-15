@@ -28,8 +28,10 @@ import type { QueueItem, Song } from "@/lib/database.types";
 import { useSessionQueueRealtime } from "@/hooks/useSessionQueueRealtime";
 import { CatalogSearchWidget } from "@/components/CatalogSearchWidget";
 import { SessionQrCard } from "@/components/SessionQrCard";
+import { ShareSessionButton } from "@/components/ShareSessionButton";
 import { SoundEqualizer } from "@/components/SoundEqualizer";
 import { PartyBurst } from "@/components/PartyBurst";
+import { I18nProvider } from "@/lib/i18n/I18nProvider";
 
 interface HostRemoteClientProps {
   sessionId: string;
@@ -240,42 +242,50 @@ export function HostRemoteClient({
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-xl flex-col px-4 pb-10 pt-4 sm:px-6">
-      <PartyBurst triggerKey={burstKey} />
-      {/* Encabezado compacto */}
-      <header className="flex items-center justify-between gap-2">
-        <Link
-          href="/dashboard"
-          className="btn-party inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-elevated hover:text-ink"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Dashboard
-        </Link>
-
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold ${
-              connected
-                ? "bg-ok/15 text-ok"
-                : "bg-elevated text-ink-secondary"
-            }`}
-          >
-            <Radio
-              className={`h-3.5 w-3.5 ${connected ? "animate-pulse" : ""}`}
-              aria-hidden="true"
-            />
-            {connected ? "TV en vivo" : "Conectando..."}
-          </span>
-
+    <I18nProvider>
+      <main className="mx-auto flex min-h-dvh w-full max-w-xl flex-col px-4 pb-10 pt-4 sm:px-6">
+        <PartyBurst triggerKey={burstKey} />
+        {/* Encabezado compacto */}
+        <header className="flex flex-wrap items-center justify-between gap-2">
           <Link
-            href={`/host/${code}`}
-            className="btn-party inline-flex items-center gap-1 rounded-xl border border-white/10 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-elevated hover:text-ink"
+            href="/dashboard"
+            className="btn-party inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-elevated hover:text-ink"
           >
-            <Tv className="h-3.5 w-3.5 text-stage" aria-hidden="true" />
-            Modo TV
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Dashboard
           </Link>
-        </div>
-      </header>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <ShareSessionButton
+              code={code}
+              name={name}
+              publicUrl={publicUrl}
+              variant="primary"
+            />
+
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold ${
+                connected
+                  ? "bg-ok/15 text-ok"
+                  : "bg-elevated text-ink-secondary"
+              }`}
+            >
+              <Radio
+                className={`h-3.5 w-3.5 ${connected ? "animate-pulse" : ""}`}
+                aria-hidden="true"
+              />
+              {connected ? "TV en vivo" : "Conectando..."}
+            </span>
+
+            <Link
+              href={`/host/${code}?tv=1`}
+              className="btn-party inline-flex items-center gap-1 rounded-xl border border-white/10 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-elevated hover:text-ink"
+            >
+              <Tv className="h-3.5 w-3.5 text-stage" aria-hidden="true" />
+              Modo TV
+            </Link>
+          </div>
+        </header>
 
       {/* Identificador del control remoto */}
       <section className="surface-card mt-4 rounded-2xl p-5">
@@ -600,6 +610,7 @@ export function HostRemoteClient({
           </div>
         </section>
       )}
-    </main>
+      </main>
+    </I18nProvider>
   );
 }

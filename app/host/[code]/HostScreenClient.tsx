@@ -31,6 +31,7 @@ import {
   Shuffle,
   SkipForward,
   Sparkles,
+  Tv,
   X,
 } from "lucide-react";
 import type { AppLocale, QueueItem, Song } from "@/lib/database.types";
@@ -41,6 +42,7 @@ import {
   type YouTubeKaraokePlayerHandle,
 } from "@/components/YouTubeKaraokePlayer";
 import { SessionQrCard } from "@/components/SessionQrCard";
+import { ShareSessionButton } from "@/components/ShareSessionButton";
 import { CatalogSearchWidget } from "@/components/CatalogSearchWidget";
 import { SoundEqualizer } from "@/components/SoundEqualizer";
 import { PartyBurst } from "@/components/PartyBurst";
@@ -94,6 +96,7 @@ function HostScreenInner({
   });
 
   const playerRef = useRef<YouTubeKaraokePlayerHandle | null>(null);
+  const tvControlsRef = useRef<HTMLDivElement | null>(null);
   const advancingRef = useRef(false);
   const lastHandledItemRef = useRef<string | null>(null);
 
@@ -106,6 +109,7 @@ function HostScreenInner({
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showQueueDrawer, setShowQueueDrawer] = useState(true);
   const [showQrDrawer, setShowQrDrawer] = useState(true);
+  const [tvMode, setTvMode] = useState(false);
   const [isAppFullscreen, setIsAppFullscreen] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
   const [hostRequestName, setHostRequestName] = useState(hostDisplayName);
@@ -121,6 +125,18 @@ function HostScreenInner({
     },
     []
   );
+
+  // Soportar apertura directa en Modo TV con ?tv=1 o ?mode=tv (ideal para accesos directos en TV)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tv") === "1" || params.get("mode") === "tv") {
+        setTvMode(true);
+      }
+    } catch {
+      // Ignorar si no hay window.location
+    }
+  }, []);
 
   // Celebrar suavemente cada vez que arranca un nuevo cantante en el escenario
   useEffect(() => {
@@ -188,6 +204,70 @@ function HostScreenInner({
       showToast("info", t.host.fullscreenFailed);
     }
   }, [showToast, t.host.fullscreenFailed, t.host.fullscreenUnsupported]);
+
+  const enterTvMode = useCallback(() => {
+    setShowSearchModal(false);
+    setTvMode(true);
+    // Intento silencioso de pantalla completa para ocultar la barra del navegador en TVs/desktop
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const rootEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+        if (rootEl.requestFullscreen) {
+          void Promise.resolve(rootEl.requestFullscreen()).catch(() => {});
+        } else if (rootEl.webkitRequestFullscreen) {
+          void Promise.resolve(rootEl.webkitRequestFullscreen()).catch(() => {});
+        }
+      }
+    } catch {
+      // No bloquear Modo TV si el navegador restringe Fullscreen API
+    }
+  }, []);
+
+  const exitTvMode = useCallback(() => {
+    setTvMode(false);
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+        } else if (doc.webkitExitFullscreen) {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignorar
+    }
+  }, []);
+
+  const toggleTvMode = useCallback(() => {
+    if (tvMode) {
+      exitTvMode();
+    } else {
+      enterTvMode();
+    }
+  }, [enterTvMode, exitTvMode, tvMode]);
+
+  // Al entrar en Modo TV, enfocar el primer botón grande habilitado para navegación inmediata con control remoto
+  useEffect(() => {
+    if (!tvMode) return;
+    const rafId = requestAnimationFrame(() => {
+      const container = tvControlsRef.current;
+      if (!container) return;
+      const buttons = Array.from(
+        container.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
+      );
+      buttons[0]?.focus();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [tvMode]);
 
   const advanceQueue = useCallback(
     async (
@@ -298,7 +378,7 @@ function HostScreenInner({
     };
   }, [sessionId]);
 
-  // Atajos de teclado y botones multimedia del control remoto Samsung TV (Tizen)
+  // Atajos de teclado y control remoto de Smart TV (Samsung Tizen, LG webOS, Android TV)
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -310,6 +390,62 @@ function HostScreenInner({
       const key = event.key;
       const codeNum = event.keyCode;
 
+      // Navegación con flechas y salida con Escape/Back/Return en Modo TV
+      if (tvMode) {
+        if (
+          key === "Escape" ||
+          key === "Backspace" ||
+          key === "GoBack" ||
+          key === "BrowserBack" ||
+          codeNum === 10009 || // Samsung Tizen Return
+          codeNum === 461 // LG webOS Back
+        ) {
+          event.preventDefault();
+          exitTvMode();
+          return;
+        }
+
+        if (
+          key === "ArrowRight" ||
+          key === "ArrowDown" ||
+          key === "ArrowLeft" ||
+          key === "ArrowUp"
+        ) {
+          const container = tvControlsRef.current;
+          if (container) {
+            const buttons = Array.from(
+              container.querySelectorAll<HTMLButtonElement>(
+                "button:not(:disabled)"
+              )
+            );
+            if (buttons.length > 0) {
+              event.preventDefault();
+              const activeEl = document.activeElement as HTMLButtonElement | null;
+              const currentIdx = activeEl ? buttons.indexOf(activeEl) : -1;
+              const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+              const nextIdx =
+                currentIdx === -1
+                  ? 0
+                  : (currentIdx + step + buttons.length) % buttons.length;
+              buttons[nextIdx]?.focus();
+              return;
+            }
+          }
+        }
+      }
+
+      if (key === "t" || key === "T") {
+        event.preventDefault();
+        toggleTvMode();
+        return;
+      }
+
+      const isSpaceOnFocusedTvButton =
+        key === " " &&
+        tvMode &&
+        target instanceof HTMLButtonElement &&
+        Boolean(tvControlsRef.current?.contains(target));
+
       if (
         key === "MediaPlayPause" ||
         key === "MediaPlay" ||
@@ -317,7 +453,7 @@ function HostScreenInner({
         codeNum === 415 ||
         codeNum === 19 ||
         codeNum === 10252 ||
-        (key === " " && !showSearchModal)
+        (key === " " && !showSearchModal && !isSpaceOnFocusedTvButton)
       ) {
         event.preventDefault();
         playerRef.current?.togglePlayPause();
@@ -339,13 +475,13 @@ function HostScreenInner({
       if (key === "f" || key === "F") {
         event.preventDefault();
         void toggleAppFullscreen();
-      } else if (key === "q" || key === "Q") {
+      } else if (!tvMode && (key === "q" || key === "Q")) {
         event.preventDefault();
         setShowQrDrawer((prev) => !prev);
-      } else if (key === "c" || key === "C") {
+      } else if (!tvMode && (key === "c" || key === "C")) {
         event.preventDefault();
         setShowQueueDrawer((prev) => !prev);
-      } else if (key === "m" || key === "M") {
+      } else if (!tvMode && (key === "m" || key === "M")) {
         event.preventDefault();
         setShowQueueDrawer((prevQ) => {
           const next = !(prevQ || showQrDrawer);
@@ -357,7 +493,15 @@ function HostScreenInner({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [advanceQueue, showQrDrawer, showSearchModal, toggleAppFullscreen]);
+  }, [
+    advanceQueue,
+    exitTvMode,
+    showQrDrawer,
+    showSearchModal,
+    toggleAppFullscreen,
+    toggleTvMode,
+    tvMode,
+  ]);
 
   async function handleItemAction(
     itemId: string,
@@ -481,13 +625,35 @@ function HostScreenInner({
   const totalInQueue = pendingItems.length + (playingItem ? 1 : 0);
   const currentSingerName =
     playingItem?.requested_by || t.host.guestFallback;
+  const shortGuestUrl = publicUrl.replace(/^https?:\/\//, "");
+  const tvUpcomingItems = pendingItems.slice(1, 5);
+  const tvExtraCount = Math.max(0, pendingItems.length - 5);
 
   return (
-    <div className="min-h-dvh bg-canvas px-4 py-4 sm:px-6 lg:px-8">
+    <div
+      data-tv-mode={tvMode ? "true" : "false"}
+      className={
+        tvMode
+          ? "tv-mode-root fixed inset-0 z-40 flex h-dvh w-screen flex-col overflow-hidden bg-canvas p-3 lg:p-4"
+          : "min-h-dvh bg-canvas px-4 py-4 sm:px-6 lg:px-8"
+      }
+    >
       <PartyBurst triggerKey={burstKey} />
-      <div className="mx-auto max-w-[1720px]">
-        {/* Barra superior */}
-        <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div
+        className={
+          tvMode
+            ? "flex h-full min-h-0 w-full flex-col"
+            : "mx-auto max-w-[1720px]"
+        }
+      >
+        {/* Barra superior (oculta en Modo TV para cero menús pequeños) */}
+        <header
+          className={
+            tvMode
+              ? "hidden"
+              : "mb-4 flex flex-wrap items-center justify-between gap-3"
+          }
+        >
           <div className="flex items-center gap-3">
             <Link
               href={isAuthenticatedHost ? "/dashboard" : "/"}
@@ -505,6 +671,29 @@ function HostScreenInner({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Botón grande y destacado de Modo TV */}
+            <button
+              type="button"
+              onClick={enterTvMode}
+              title={t.host.tvModeEnterTitle}
+              data-tv-mode-button="true"
+              className="tv-focusable btn-party inline-flex items-center gap-2 rounded-xl bg-stage px-4 py-2 text-sm font-extrabold text-canvas shadow-lg shadow-stage/25 hover:bg-stage-hover"
+            >
+              <Tv className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t.host.tvModeButton}</span>
+            </button>
+
+            {/* Botón Compartir sesión (Web Share API + fallback portapapeles) */}
+            <ShareSessionButton
+              code={code}
+              name={name}
+              publicUrl={publicUrl}
+              variant="primary"
+              onResult={(status, message) => {
+                showToast(status === "error" ? "error" : "success", message);
+              }}
+            />
+
             <button
               type="button"
               onClick={() => setShowQueueDrawer((prev) => !prev)}
@@ -630,7 +819,7 @@ function HostScreenInner({
         </header>
 
         {/* Aviso prominente si la sesión terminó o expiró (12h) */}
-        {!isActive && (
+        {!isActive && !tvMode && (
           <div
             role="status"
             className="animate-toast-in mb-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-live/35 bg-live/15 px-5 py-4"
@@ -663,7 +852,9 @@ function HostScreenInner({
         {toast && (
           <div
             role="status"
-            className={`animate-toast-in mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium ${
+            className={`animate-toast-in flex items-center justify-between gap-3 rounded-xl border px-4 py-3 font-medium ${
+              tvMode ? "mb-3 text-base" : "mb-4 text-sm"
+            } ${
               toast.type === "error"
                 ? "border-live/30 bg-live/15 text-live"
                 : toast.type === "success"
@@ -696,12 +887,18 @@ function HostScreenInner({
           </div>
         )}
 
-        {/* Layout TV panorámico en 2 columnas: Izquierda (Cola + QR debajo) | Derecha (Reproductor gigante) */}
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-          {/* COLUMNA IZQUIERDA PLEGABLE — Cola arriba + QR debajo */}
+        {/* Layout principal: en modo normal (Cola+QR izquierda | Video derecha); en Modo TV (Video gigante + controles grandes | Cola grande + QR esquina) */}
+        <div
+          className={
+            tvMode
+              ? "flex h-full min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch lg:gap-4"
+              : "flex flex-col gap-5 lg:flex-row lg:items-start"
+          }
+        >
+          {/* COLUMNA IZQUIERDA PLEGABLE (modo normal) — Cola arriba + QR debajo */}
           <div
             className={`order-2 flex-col gap-5 lg:order-1 lg:w-[350px] lg:shrink-0 xl:w-[380px] ${
-              showQueueDrawer || showQrDrawer ? "flex" : "hidden"
+              !tvMode && (showQueueDrawer || showQrDrawer) ? "flex" : "hidden"
             }`}
           >
             {/* DRAWER 1 — La cola */}
@@ -1074,18 +1271,23 @@ function HostScreenInner({
             </aside>
           </div>
 
-          {/* COLUMNA DERECHA — Reproductor YouTube 16:9 a ancho máximo + Controles grandes */}
+          {/* COLUMNA DERECHA (normal) / IZQUIERDA GIGANTE (Modo TV) — Reproductor YouTube + Controles */}
           <main
-            className={`order-1 flex min-w-0 flex-1 flex-col gap-5 lg:order-2 ${
-              !showQueueDrawer && !showQrDrawer
-                ? "mx-auto w-full max-w-[1440px]"
-                : ""
-            }`}
+            className={
+              tvMode
+                ? "order-1 flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+                : `order-1 flex min-w-0 flex-1 flex-col gap-5 lg:order-2 ${
+                    !showQueueDrawer && !showQrDrawer
+                      ? "mx-auto w-full max-w-[1440px]"
+                      : ""
+                  }`
+            }
           >
             <YouTubeKaraokePlayer
               ref={playerRef}
               videoId={playingItem?.youtube_video_id ?? null}
               queueItemId={playingItem?.id ?? null}
+              tvMode={tvMode}
               nowSinging={
                 playingItem
                   ? {
@@ -1100,139 +1302,40 @@ function HostScreenInner({
               onPlayStateChange={setIsVideoPlaying}
             />
 
-            {/* Info actual (avatar + cantante grande) + Aviso neón del próximo cantante + Controles TV */}
-            <section className="surface-card rounded-2xl p-6">
-              <div className="flex flex-col gap-5">
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch">
-                  {/* Quién está cantando ahora */}
-                  <div className="flex flex-col justify-center rounded-2xl border border-stage/25 bg-canvas/70 p-4 sm:p-5 xl:col-span-7">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="inline-flex items-center gap-2 rounded-full bg-stage/15 px-3 py-1 text-xs font-bold uppercase tracking-widest text-stage">
-                        {playingItem ? (
-                          <Disc3
-                            className={`h-4 w-4 ${isVideoPlaying ? "animate-spin-slow" : ""}`}
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        {playingItem
-                          ? t.host.singingNowBadge
-                          : t.host.standbyBadge}
-                      </span>
-                      {playingItem && (
-                        <SoundEqualizer active={isVideoPlaying} size="md" />
-                      )}
-                    </div>
-
-                    {playingItem ? (
-                      <div className="mt-3 flex items-center gap-4">
-                        <GuestAvatar
-                          avatarId={playingItem.avatar_id}
-                          name={currentSingerName}
-                          size="xl"
-                          className="ring-stage/60"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-2xl font-black tracking-tight text-stage sm:text-3xl lg:text-4xl">
-                            {currentSingerName}
-                          </p>
-                          <h1 className="mt-1 line-clamp-2 text-lg font-bold leading-snug text-ink sm:text-xl lg:text-2xl">
-                            {playingItem.title}
-                          </h1>
-                          {playingItem.artist && (
-                            <p className="mt-0.5 truncate text-sm text-ink-secondary sm:text-base">
-                              {playingItem.artist}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-                          {name}
-                        </h1>
-                        <p className="mt-1 text-sm text-ink-secondary sm:text-base">
-                          {t.host.standbyHint}
-                        </p>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Aviso de neón llamativo para el siguiente en cantar */}
-                  {pendingItems[0] ? (
-                    <div
-                      aria-live="polite"
-                      className="neon-next-box flex flex-col justify-center rounded-2xl p-4 sm:p-5 xl:col-span-5"
-                    >
-                      <p className="neon-next-label flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.18em]">
-                        <Sparkles
-                          className="h-4 w-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        {t.host.nextUpNeonLabel}
-                      </p>
-                      <div className="mt-2.5 flex items-center gap-3">
-                        <GuestAvatar
-                          avatarId={pendingItems[0].avatar_id}
-                          name={
-                            pendingItems[0].requested_by || t.host.guestFallback
-                          }
-                          size="lg"
-                          className="ring-cyan-400/70"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="neon-next-name truncate text-2xl font-black uppercase tracking-wide sm:text-3xl">
-                            {pendingItems[0].requested_by ||
-                              t.host.guestFallback}
-                          </p>
-                          <p className="mt-1 line-clamp-1 text-sm font-semibold text-cyan-100/90 sm:text-base">
-                            {pendingItems[0].title}
-                            {pendingItems[0].artist
-                              ? ` — ${pendingItems[0].artist}`
-                              : ""}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/15 bg-canvas/50 p-4 text-center sm:p-5 xl:col-span-5">
-                      <p className="text-xs font-bold uppercase tracking-widest text-ink-muted">
-                        {t.host.nextUpEmptyLabel}
-                      </p>
-                      <p className="mt-1.5 text-base font-semibold text-ink-secondary">
-                        {t.host.nextUpEmptyPrompt}
-                      </p>
-                      <p className="mt-1 text-xs text-ink-muted">
-                        {t.host.nextUpEmptyHint}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Controles grandes legibles desde lejos */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {tvMode ? (
+              /* Controles mínimos y grandes navegables con control remoto (flechas + Enter) */
+              <section
+                aria-label={t.host.tvModeControlsAria}
+                className="shrink-0 rounded-2xl border border-white/15 bg-surface/95 p-3 shadow-xl"
+              >
+                <div
+                  ref={tvControlsRef}
+                  role="toolbar"
+                  aria-label={t.host.tvModeControlsAria}
+                  data-tv-controls="true"
+                  className="grid grid-cols-2 gap-3 xl:grid-cols-4"
+                >
                   <button
                     type="button"
                     disabled={!playingItem}
                     onClick={() => playerRef.current?.togglePlayPause()}
-                    className="btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-elevated px-5 py-4 text-base font-bold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    className="tv-focusable btn-party flex min-h-[60px] items-center justify-center gap-2.5 rounded-2xl border-2 border-white/15 bg-elevated px-5 py-3.5 text-lg font-extrabold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {isVideoPlaying ? (
                       <>
                         <Pause
-                          className="h-5 w-5 text-stage"
+                          className="h-6 w-6 shrink-0 text-stage"
                           aria-hidden="true"
                         />
-                        {t.host.pauseButton}
+                        <span>{t.host.pauseButton}</span>
                       </>
                     ) : (
                       <>
                         <Play
-                          className="h-5 w-5 text-stage"
+                          className="h-6 w-6 shrink-0 text-stage"
                           aria-hidden="true"
                         />
-                        {t.host.resumeButton}
+                        <span>{t.host.resumeButton}</span>
                       </>
                     )}
                   </button>
@@ -1243,35 +1346,462 @@ function HostScreenInner({
                       advancing || (!playingItem && pendingItems.length === 0)
                     }
                     onClick={() => void advanceQueue("played")}
-                    className="btn-party flex items-center justify-center gap-2.5 rounded-2xl bg-stage px-5 py-4 text-base font-bold text-canvas hover:bg-stage-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    className="tv-focusable btn-party flex min-h-[60px] items-center justify-center gap-2.5 rounded-2xl bg-stage px-5 py-3.5 text-lg font-extrabold text-canvas hover:bg-stage-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {advancing ? (
                       <Loader2
-                        className="h-5 w-5 animate-spin"
+                        className="h-6 w-6 shrink-0 animate-spin"
                         aria-hidden="true"
                       />
                     ) : (
-                      <SkipForward className="h-5 w-5" aria-hidden="true" />
+                      <SkipForward
+                        className="h-6 w-6 shrink-0"
+                        aria-hidden="true"
+                      />
                     )}
-                    {t.host.nextButton}
+                    <span>{t.host.nextButton}</span>
                   </button>
+
+                  <ShareSessionButton
+                    code={code}
+                    name={name}
+                    publicUrl={publicUrl}
+                    variant="tv"
+                    onResult={(status, message) => {
+                      showToast(
+                        status === "error" ? "error" : "success",
+                        message
+                      );
+                    }}
+                  />
 
                   <button
                     type="button"
-                    disabled={!playingItem}
-                    onClick={() => playerRef.current?.requestFullscreen()}
-                    className="btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-elevated px-5 py-4 text-base font-bold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    onClick={exitTvMode}
+                    title={t.host.tvModeExitTitle}
+                    data-tv-mode-exit="true"
+                    className="tv-focusable btn-party flex min-h-[60px] items-center justify-center gap-2.5 rounded-2xl border-2 border-white/20 bg-canvas px-5 py-3.5 text-lg font-extrabold text-ink hover:border-stage/50 hover:bg-elevated"
                   >
-                    <Maximize2
-                      className="h-5 w-5 text-stage"
+                    <Minimize2
+                      className="h-6 w-6 shrink-0 text-stage"
                       aria-hidden="true"
                     />
-                    {t.host.videoOnlyButton}
+                    <span>{t.host.tvModeExitButton}</span>
                   </button>
                 </div>
-              </div>
-            </section>
+
+                <p className="mt-2.5 hidden text-center text-xs font-medium tracking-wide text-ink-muted sm:block">
+                  {t.host.tvModeRemoteHint}
+                </p>
+              </section>
+            ) : (
+              /* Info actual (avatar + cantante grande) + Aviso neón del próximo cantante + Controles */
+              <section className="surface-card rounded-2xl p-6">
+                <div className="flex flex-col gap-5">
+                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-stretch">
+                    {/* Quién está cantando ahora */}
+                    <div className="flex flex-col justify-center rounded-2xl border border-stage/25 bg-canvas/70 p-4 sm:p-5 xl:col-span-7">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-stage/15 px-3 py-1 text-xs font-bold uppercase tracking-widest text-stage">
+                          {playingItem ? (
+                            <Disc3
+                              className={`h-4 w-4 ${isVideoPlaying ? "animate-spin-slow" : ""}`}
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {playingItem
+                            ? t.host.singingNowBadge
+                            : t.host.standbyBadge}
+                        </span>
+                        {playingItem && (
+                          <SoundEqualizer active={isVideoPlaying} size="md" />
+                        )}
+                      </div>
+
+                      {playingItem ? (
+                        <div className="mt-3 flex items-center gap-4">
+                          <GuestAvatar
+                            avatarId={playingItem.avatar_id}
+                            name={currentSingerName}
+                            size="xl"
+                            className="ring-stage/60"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-2xl font-black tracking-tight text-stage sm:text-3xl lg:text-4xl">
+                              {currentSingerName}
+                            </p>
+                            <h1 className="mt-1 line-clamp-2 text-lg font-bold leading-snug text-ink sm:text-xl lg:text-2xl">
+                              {playingItem.title}
+                            </h1>
+                            {playingItem.artist && (
+                              <p className="mt-0.5 truncate text-sm text-ink-secondary sm:text-base">
+                                {playingItem.artist}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
+                            {name}
+                          </h1>
+                          <p className="mt-1 text-sm text-ink-secondary sm:text-base">
+                            {t.host.standbyHint}
+                          </p>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Aviso de neón llamativo para el siguiente en cantar */}
+                    {pendingItems[0] ? (
+                      <div
+                        aria-live="polite"
+                        className="neon-next-box flex flex-col justify-center rounded-2xl p-4 sm:p-5 xl:col-span-5"
+                      >
+                        <p className="neon-next-label flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.18em]">
+                          <Sparkles
+                            className="h-4 w-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                          {t.host.nextUpNeonLabel}
+                        </p>
+                        <div className="mt-2.5 flex items-center gap-3">
+                          <GuestAvatar
+                            avatarId={pendingItems[0].avatar_id}
+                            name={
+                              pendingItems[0].requested_by ||
+                              t.host.guestFallback
+                            }
+                            size="lg"
+                            className="ring-cyan-400/70"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="neon-next-name truncate text-2xl font-black uppercase tracking-wide sm:text-3xl">
+                              {pendingItems[0].requested_by ||
+                                t.host.guestFallback}
+                            </p>
+                            <p className="mt-1 line-clamp-1 text-sm font-semibold text-cyan-100/90 sm:text-base">
+                              {pendingItems[0].title}
+                              {pendingItems[0].artist
+                                ? ` — ${pendingItems[0].artist}`
+                                : ""}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col justify-center rounded-2xl border border-dashed border-white/15 bg-canvas/50 p-4 text-center sm:p-5 xl:col-span-5">
+                        <p className="text-xs font-bold uppercase tracking-widest text-ink-muted">
+                          {t.host.nextUpEmptyLabel}
+                        </p>
+                        <p className="mt-1.5 text-base font-semibold text-ink-secondary">
+                          {t.host.nextUpEmptyPrompt}
+                        </p>
+                        <p className="mt-1 text-xs text-ink-muted">
+                          {t.host.nextUpEmptyHint}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Controles grandes legibles desde lejos */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <button
+                      type="button"
+                      disabled={!playingItem}
+                      onClick={() => playerRef.current?.togglePlayPause()}
+                      className="btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-elevated px-5 py-4 text-base font-bold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {isVideoPlaying ? (
+                        <>
+                          <Pause
+                            className="h-5 w-5 text-stage"
+                            aria-hidden="true"
+                          />
+                          {t.host.pauseButton}
+                        </>
+                      ) : (
+                        <>
+                          <Play
+                            className="h-5 w-5 text-stage"
+                            aria-hidden="true"
+                          />
+                          {t.host.resumeButton}
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={
+                        advancing || (!playingItem && pendingItems.length === 0)
+                      }
+                      onClick={() => void advanceQueue("played")}
+                      className="btn-party flex items-center justify-center gap-2.5 rounded-2xl bg-stage px-5 py-4 text-base font-bold text-canvas hover:bg-stage-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {advancing ? (
+                        <Loader2
+                          className="h-5 w-5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <SkipForward className="h-5 w-5" aria-hidden="true" />
+                      )}
+                      {t.host.nextButton}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!playingItem}
+                      onClick={() => playerRef.current?.requestFullscreen()}
+                      className="btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-white/15 bg-elevated px-5 py-4 text-base font-bold text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Maximize2
+                        className="h-5 w-5 text-stage"
+                        aria-hidden="true"
+                      />
+                      {t.host.videoOnlyButton}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={enterTvMode}
+                      title={t.host.tvModeEnterTitle}
+                      className="tv-focusable btn-party flex items-center justify-center gap-2.5 rounded-2xl border border-stage/45 bg-stage/15 px-5 py-4 text-base font-extrabold text-stage hover:bg-stage/25"
+                    >
+                      <Tv className="h-5 w-5" aria-hidden="true" />
+                      {t.host.tvModeButton}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
           </main>
+
+          {/* COLUMNA DERECHA EN MODO TV — Cola gigante legible de lejos + QR y código enorme en esquina */}
+          {tvMode && (
+            <aside
+              aria-label={t.host.queueAriaLabel}
+              data-tv-sidebar="true"
+              className="order-2 flex min-h-0 w-full shrink-0 flex-col gap-3 lg:w-[370px] xl:w-[420px] 2xl:w-[460px]"
+            >
+              {/* Panel de cola de letra grande sin menús pequeños */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/15 bg-surface/95 p-4 shadow-xl">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <ListMusic
+                      className="h-6 w-6 shrink-0 text-stage"
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-lg font-black uppercase tracking-wider text-ink xl:text-xl">
+                      {formatMessage(t.host.tvModeQueueTitle, {
+                        count: pendingItems.length,
+                      })}
+                    </h2>
+                  </div>
+
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold uppercase tracking-wider ${
+                      connected
+                        ? "bg-ok/15 text-ok"
+                        : "bg-elevated text-ink-secondary"
+                    }`}
+                  >
+                    <Radio
+                      className={`h-3.5 w-3.5 ${connected ? "animate-pulse" : ""}`}
+                      aria-hidden="true"
+                    />
+                    {connected ? t.host.live : t.host.connecting}
+                  </span>
+                </div>
+
+                {!isActive && (
+                  <div
+                    role="status"
+                    className="mt-3 shrink-0 rounded-xl border border-live/40 bg-live/15 px-3.5 py-2.5 text-sm font-bold text-live"
+                  >
+                    {t.host.sessionEndedTitle}
+                  </div>
+                )}
+
+                <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+                  {/* Cantando ahora */}
+                  <div className="shrink-0 rounded-2xl border border-stage/35 bg-canvas/85 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.16em] text-stage">
+                        {playingItem ? (
+                          <Disc3
+                            className={`h-4 w-4 ${isVideoPlaying ? "animate-spin-slow" : ""}`}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Mic2 className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        {playingItem
+                          ? t.host.singingNowBadge
+                          : t.host.standbyBadge}
+                      </span>
+                      {playingItem && (
+                        <SoundEqualizer active={isVideoPlaying} size="sm" />
+                      )}
+                    </div>
+
+                    {playingItem ? (
+                      <div className="mt-2 flex items-center gap-3">
+                        <GuestAvatar
+                          avatarId={playingItem.avatar_id}
+                          name={currentSingerName}
+                          size="lg"
+                          className="shrink-0 ring-stage/70"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-2xl font-black leading-tight text-stage xl:text-3xl">
+                            {currentSingerName}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-base font-bold leading-snug text-ink xl:text-lg">
+                            {playingItem.title}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-base font-semibold text-ink-secondary">
+                        {t.host.standbyHint}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Próximo cantante (aviso neón grande) */}
+                  {pendingItems[0] ? (
+                    <div
+                      aria-live="polite"
+                      className="neon-next-box shrink-0 rounded-2xl p-3.5"
+                    >
+                      <p className="neon-next-label flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.18em]">
+                        <Sparkles
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        {t.host.nextUpNeonLabel}
+                      </p>
+                      <div className="mt-2 flex items-center gap-3">
+                        <GuestAvatar
+                          avatarId={pendingItems[0].avatar_id}
+                          name={
+                            pendingItems[0].requested_by || t.host.guestFallback
+                          }
+                          size="lg"
+                          className="shrink-0 ring-cyan-400/70"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="neon-next-name truncate text-2xl font-black uppercase tracking-wide xl:text-3xl">
+                            {pendingItems[0].requested_by ||
+                              t.host.guestFallback}
+                          </p>
+                          <p className="mt-0.5 line-clamp-1 text-base font-semibold text-cyan-100/95">
+                            {pendingItems[0].title}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="shrink-0 rounded-2xl border border-dashed border-white/15 bg-canvas/55 p-4 text-center">
+                      <p className="text-sm font-extrabold uppercase tracking-widest text-ink-muted">
+                        {t.host.nextUpEmptyLabel}
+                      </p>
+                      <p className="mt-1 text-lg font-bold text-ink-secondary">
+                        {t.host.nextUpEmptyPrompt}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Siguientes en la cola con letra grande y limpia */}
+                  {tvUpcomingItems.length > 0 && (
+                    <ol className="space-y-2">
+                      {tvUpcomingItems.map((item, idx) => {
+                        const singerName =
+                          item.requested_by || t.host.guestFallback;
+                        return (
+                          <li
+                            key={item.id}
+                            className="flex items-center gap-3 rounded-xl border border-white/10 bg-canvas/75 px-3 py-2.5"
+                          >
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-elevated font-mono text-base font-black text-stage">
+                              {idx + 2}
+                            </span>
+                            <GuestAvatar
+                              avatarId={item.avatar_id}
+                              name={singerName}
+                              size="sm"
+                              className="shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-base font-extrabold leading-tight text-ink xl:text-lg">
+                                {singerName}
+                              </p>
+                              <p className="truncate text-sm font-medium text-ink-secondary xl:text-base">
+                                {item.title}
+                              </p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+
+                  {tvExtraCount > 0 && (
+                    <p className="shrink-0 rounded-xl bg-elevated/80 px-3 py-2 text-center text-sm font-bold text-ink-secondary">
+                      {formatMessage(t.host.tvModeMoreInQueue, {
+                        count: tvExtraCount,
+                      })}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Esquina inferior derecha: QR súper visible + Código de sesión en letras enormes */}
+              <div
+                data-tv-qr-corner="true"
+                className="shrink-0 rounded-2xl border-2 border-stage/45 bg-surface p-3.5 shadow-2xl xl:p-4"
+              >
+                <div className="flex items-center gap-4">
+                  <div className="h-28 w-28 shrink-0 overflow-hidden rounded-xl bg-white p-1.5 shadow-md sm:h-32 sm:w-32 xl:h-36 xl:w-36">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrDataUrl}
+                      alt={`${t.qrCard.altPrefix} ${name}`}
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-1.5 text-sm font-extrabold uppercase tracking-wider text-ink xl:text-base">
+                      <QrCode
+                        className="h-4 w-4 shrink-0 text-stage"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{t.host.tvModeScanLabel}</span>
+                    </p>
+
+                    <p className="mt-2 text-xs font-bold uppercase tracking-[0.18em] text-ink-muted">
+                      {t.host.tvModeCodeLabel}
+                    </p>
+                    <p
+                      data-tv-session-code="true"
+                      className="mt-0.5 font-mono text-3xl font-black uppercase leading-none tracking-[0.16em] text-stage xl:text-4xl"
+                    >
+                      {code}
+                    </p>
+
+                    <p className="mt-2 truncate font-mono text-xs font-semibold text-ink-secondary xl:text-sm">
+                      {shortGuestUrl}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          )}
         </div>
       </div>
 
