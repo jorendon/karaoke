@@ -794,7 +794,7 @@ function HostScreenInner({
               <span className="hidden truncate text-sm font-bold text-ink sm:inline">
                 {name}
               </span>
-              <span className="shrink-0 rounded-lg border border-stage/30 bg-canvas px-2 py-0.5 font-mono text-xs font-black uppercase tracking-widest text-stage">
+              <span className="hidden shrink-0 rounded-lg border border-stage/30 bg-canvas px-2 py-0.5 font-mono text-xs font-black uppercase tracking-widest text-stage sm:inline-block">
                 {code}
               </span>
             </div>
