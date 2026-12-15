@@ -97,6 +97,9 @@ function HostScreenInner({
 
   const playerRef = useRef<YouTubeKaraokePlayerHandle | null>(null);
   const tvControlsRef = useRef<HTMLDivElement | null>(null);
+  const tvTopExitRef = useRef<HTMLButtonElement | null>(null);
+  const tvModeRef = useRef(false);
+  const tvHistoryPushedRef = useRef(false);
   const advancingRef = useRef(false);
   const lastHandledItemRef = useRef<string | null>(null);
 
@@ -126,17 +129,67 @@ function HostScreenInner({
     []
   );
 
-  // Soportar apertura directa en Modo TV con ?tv=1 o ?mode=tv (ideal para accesos directos en TV)
+  const cleanTvQueryParams = useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("tv") || params.has("mode")) {
+        params.delete("tv");
+        params.delete("mode");
+        const nextSearch = params.toString();
+        const cleanUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+        window.history.replaceState(window.history.state, "", cleanUrl);
+      }
+    } catch {
+      // Ignorar si history.replaceState no está disponible
+    }
+  }, []);
+
+  const pushTvHistoryEntry = useCallback(() => {
+    if (typeof window === "undefined" || tvHistoryPushedRef.current) return;
+    try {
+      const currentState =
+        window.history.state && typeof window.history.state === "object"
+          ? (window.history.state as Record<string, unknown>)
+          : {};
+      window.history.pushState(
+        { ...currentState, karaokeTvMode: true },
+        "",
+        window.location.href
+      );
+      tvHistoryPushedRef.current = true;
+    } catch {
+      // Ignorar si history.pushState falla
+    }
+  }, []);
+
+  // Mantener ref sincronizada con tvMode para listeners (popstate, teclado)
+  useEffect(() => {
+    tvModeRef.current = tvMode;
+  }, [tvMode]);
+
+  // Soportar apertura directa en Modo TV con ?tv=1 o ?mode=tv SOLO en pantallas grandes (TV/tablet/desktop).
+  // En teléfonos (< 768px) nunca persistir Modo TV al recargar: limpiar query y mostrar vista normal.
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("tv") === "1" || params.get("mode") === "tv") {
-        setTvMode(true);
+      const requestedTv =
+        params.get("tv") === "1" || params.get("mode") === "tv";
+      if (!requestedTv) return;
+
+      const isPhoneViewport = window.innerWidth < 768;
+      if (isPhoneViewport) {
+        cleanTvQueryParams();
+        return;
       }
+
+      tvModeRef.current = true;
+      pushTvHistoryEntry();
+      setTvMode(true);
     } catch {
       // Ignorar si no hay window.location
     }
-  }, []);
+  }, [cleanTvQueryParams, pushTvHistoryEntry]);
 
   // Celebrar suavemente cada vez que arranca un nuevo cantante en el escenario
   useEffect(() => {
@@ -207,64 +260,122 @@ function HostScreenInner({
 
   const enterTvMode = useCallback(() => {
     setShowSearchModal(false);
+    if (!tvModeRef.current) {
+      tvModeRef.current = true;
+      pushTvHistoryEntry();
+    }
     setTvMode(true);
-    // Intento silencioso de pantalla completa para ocultar la barra del navegador en TVs/desktop
+    // Intento silencioso de pantalla completa SOLO en pantallas grandes (TV/desktop),
+    // nunca en teléfono para no ocultar controles del sistema ni encerrar al usuario.
     try {
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element | null;
-      };
-      const rootEl = document.documentElement as HTMLElement & {
-        webkitRequestFullscreen?: () => Promise<void> | void;
-      };
-      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
-        if (rootEl.requestFullscreen) {
-          void Promise.resolve(rootEl.requestFullscreen()).catch(() => {});
-        } else if (rootEl.webkitRequestFullscreen) {
-          void Promise.resolve(rootEl.webkitRequestFullscreen()).catch(() => {});
+      if (typeof window !== "undefined" && window.innerWidth >= 768) {
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element | null;
+        };
+        const rootEl = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+          if (rootEl.requestFullscreen) {
+            void Promise.resolve(rootEl.requestFullscreen()).catch(() => {});
+          } else if (rootEl.webkitRequestFullscreen) {
+            void Promise.resolve(rootEl.webkitRequestFullscreen()).catch(
+              () => {}
+            );
+          }
         }
       }
     } catch {
       // No bloquear Modo TV si el navegador restringe Fullscreen API
     }
-  }, []);
+  }, [pushTvHistoryEntry]);
 
-  const exitTvMode = useCallback(() => {
-    setTvMode(false);
-    try {
-      const doc = document as Document & {
-        webkitFullscreenElement?: Element | null;
-        webkitExitFullscreen?: () => Promise<void> | void;
-      };
-      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-        if (doc.exitFullscreen) {
-          void Promise.resolve(doc.exitFullscreen()).catch(() => {});
-        } else if (doc.webkitExitFullscreen) {
-          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+  const exitTvMode = useCallback(
+    (options?: { fromPopState?: boolean }) => {
+      tvModeRef.current = false;
+      setTvMode(false);
+      try {
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element | null;
+          webkitExitFullscreen?: () => Promise<void> | void;
+        };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          if (doc.exitFullscreen) {
+            void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+          } else if (doc.webkitExitFullscreen) {
+            void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+          }
+        }
+      } catch {
+        // Ignorar
+      }
+
+      if (typeof window !== "undefined") {
+        const stateObj =
+          window.history.state && typeof window.history.state === "object"
+            ? (window.history.state as { karaokeTvMode?: boolean })
+            : null;
+        const shouldPopHistory =
+          !options?.fromPopState &&
+          tvHistoryPushedRef.current &&
+          Boolean(stateObj?.karaokeTvMode);
+
+        tvHistoryPushedRef.current = false;
+
+        if (shouldPopHistory) {
+          try {
+            window.history.back();
+          } catch {
+            cleanTvQueryParams();
+          }
+        } else {
+          cleanTvQueryParams();
         }
       }
-    } catch {
-      // Ignorar
+    },
+    [cleanTvQueryParams]
+  );
+
+  // Botón Atrás del navegador / teléfono sale del Modo TV sin abandonar la sesión
+  useEffect(() => {
+    function handlePopState() {
+      if (tvModeRef.current) {
+        tvHistoryPushedRef.current = false;
+        exitTvMode({ fromPopState: true });
+      } else {
+        cleanTvQueryParams();
+      }
     }
-  }, []);
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [cleanTvQueryParams, exitTvMode]);
 
   const toggleTvMode = useCallback(() => {
-    if (tvMode) {
+    if (tvModeRef.current) {
       exitTvMode();
     } else {
       enterTvMode();
     }
-  }, [enterTvMode, exitTvMode, tvMode]);
+  }, [enterTvMode, exitTvMode]);
 
-  // Al entrar en Modo TV, enfocar el primer botón grande habilitado para navegación inmediata con control remoto
+  // Al entrar en Modo TV, enfocar el primer botón grande habilitado (en TV) o el botón Salir superior
   useEffect(() => {
     if (!tvMode) return;
     const rafId = requestAnimationFrame(() => {
       const container = tvControlsRef.current;
-      if (!container) return;
-      const buttons = Array.from(
-        container.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
-      );
-      buttons[0]?.focus();
+      const toolbarButtons = container
+        ? Array.from(
+            container.querySelectorAll<HTMLButtonElement>(
+              "button:not(:disabled)"
+            )
+          )
+        : [];
+      if (typeof window !== "undefined" && window.innerWidth < 768) {
+        tvTopExitRef.current?.focus();
+      } else {
+        (toolbarButtons[0] ?? tvTopExitRef.current)?.focus();
+      }
     });
     return () => cancelAnimationFrame(rafId);
   }, [tvMode]);
@@ -412,24 +523,46 @@ function HostScreenInner({
           key === "ArrowUp"
         ) {
           const container = tvControlsRef.current;
-          if (container) {
-            const buttons = Array.from(
-              container.querySelectorAll<HTMLButtonElement>(
-                "button:not(:disabled)"
+          const toolbarButtons = container
+            ? Array.from(
+                container.querySelectorAll<HTMLButtonElement>(
+                  "button:not(:disabled)"
+                )
               )
-            );
-            if (buttons.length > 0) {
-              event.preventDefault();
-              const activeEl = document.activeElement as HTMLButtonElement | null;
-              const currentIdx = activeEl ? buttons.indexOf(activeEl) : -1;
-              const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
-              const nextIdx =
-                currentIdx === -1
-                  ? 0
-                  : (currentIdx + step + buttons.length) % buttons.length;
-              buttons[nextIdx]?.focus();
+            : [];
+          const topExitBtn =
+            tvTopExitRef.current && !tvTopExitRef.current.disabled
+              ? tvTopExitRef.current
+              : null;
+          const allButtons = topExitBtn
+            ? [...toolbarButtons, topExitBtn]
+            : toolbarButtons;
+
+          if (allButtons.length > 0) {
+            event.preventDefault();
+            const activeEl = document.activeElement as HTMLButtonElement | null;
+
+            if (key === "ArrowUp" && topExitBtn && activeEl !== topExitBtn) {
+              topExitBtn.focus();
               return;
             }
+            if (
+              key === "ArrowDown" &&
+              activeEl === topExitBtn &&
+              toolbarButtons.length > 0
+            ) {
+              toolbarButtons[0]?.focus();
+              return;
+            }
+
+            const currentIdx = activeEl ? allButtons.indexOf(activeEl) : -1;
+            const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+            const nextIdx =
+              currentIdx === -1
+                ? 0
+                : (currentIdx + step + allButtons.length) % allButtons.length;
+            allButtons[nextIdx]?.focus();
+            return;
           }
         }
       }
@@ -444,7 +577,8 @@ function HostScreenInner({
         key === " " &&
         tvMode &&
         target instanceof HTMLButtonElement &&
-        Boolean(tvControlsRef.current?.contains(target));
+        (Boolean(tvControlsRef.current?.contains(target)) ||
+          target === tvTopExitRef.current);
 
       if (
         key === "MediaPlayPause" ||
@@ -634,7 +768,7 @@ function HostScreenInner({
       data-tv-mode={tvMode ? "true" : "false"}
       className={
         tvMode
-          ? "tv-mode-root fixed inset-0 z-40 flex h-dvh w-screen flex-col overflow-hidden bg-canvas p-3 lg:p-4"
+          ? "tv-mode-root fixed inset-0 z-40 flex h-dvh w-screen flex-col overflow-y-auto bg-canvas px-3 pb-4 pt-[max(0.75rem,env(safe-area-inset-top))] lg:overflow-hidden lg:p-4"
           : "min-h-dvh bg-canvas px-4 py-4 sm:px-6 lg:px-8"
       }
     >
@@ -642,10 +776,44 @@ function HostScreenInner({
       <div
         className={
           tvMode
-            ? "flex h-full min-h-0 w-full flex-col"
+            ? "flex min-h-full w-full flex-col lg:h-full lg:min-h-0"
             : "mx-auto max-w-[1720px]"
         }
       >
+        {/* Barra superior fija en Modo TV: botón grande "Salir del Modo TV" siempre visible en la esquina superior */}
+        {tvMode && (
+          <div
+            data-tv-top-bar="true"
+            className="sticky top-0 z-50 mb-3 flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-white/15 bg-surface/95 px-3 py-2 shadow-xl backdrop-blur-md"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stage/15 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-stage">
+                <Tv className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{t.host.tvModeButton}</span>
+              </span>
+              <span className="hidden truncate text-sm font-bold text-ink sm:inline">
+                {name}
+              </span>
+              <span className="shrink-0 rounded-lg border border-stage/30 bg-canvas px-2 py-0.5 font-mono text-xs font-black uppercase tracking-widest text-stage">
+                {code}
+              </span>
+            </div>
+
+            <button
+              ref={tvTopExitRef}
+              type="button"
+              onClick={() => exitTvMode()}
+              title={t.host.tvModeExitTitle}
+              data-tv-mode-top-exit="true"
+              data-tv-mode-exit="true"
+              className="tv-focusable btn-party inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-xl border-2 border-stage bg-stage px-4 py-2.5 text-sm font-black text-canvas shadow-lg shadow-stage/30 hover:bg-stage-hover sm:px-5 sm:text-base"
+            >
+              <Minimize2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>{t.host.tvModeExitButton}</span>
+            </button>
+          </div>
+        )}
+
         {/* Barra superior (oculta en Modo TV para cero menús pequeños) */}
         <header
           className={
@@ -891,7 +1059,7 @@ function HostScreenInner({
         <div
           className={
             tvMode
-              ? "flex h-full min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch lg:gap-4"
+              ? "flex flex-1 flex-col gap-3 lg:h-full lg:min-h-0 lg:flex-row lg:items-stretch lg:gap-4"
               : "flex flex-col gap-5 lg:flex-row lg:items-start"
           }
         >
@@ -1377,7 +1545,7 @@ function HostScreenInner({
 
                   <button
                     type="button"
-                    onClick={exitTvMode}
+                    onClick={() => exitTvMode()}
                     title={t.host.tvModeExitTitle}
                     data-tv-mode-exit="true"
                     className="tv-focusable btn-party flex min-h-[60px] items-center justify-center gap-2.5 rounded-2xl border-2 border-white/20 bg-canvas px-5 py-3.5 text-lg font-extrabold text-ink hover:border-stage/50 hover:bg-elevated"
